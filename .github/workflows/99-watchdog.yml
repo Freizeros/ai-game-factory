@@ -1,0 +1,88 @@
+name: 99 - Watchdog (Sargas)
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_run:
+    workflows:
+      - "Build & Deploy Game to GitHub Pages"
+      - "01 - Plan New Game (Designer vs Skeptic)"
+      - "02 - Build Next Issue (Builder vs Reviewer)"
+      - "03 - Automated QA & Vision Filter"
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Patikros režimas"
+        required: true
+        default: "weekly_summary"
+        type: choice
+        options:
+          - health_check
+          - weekly_summary
+
+permissions:
+  contents: write
+  actions: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: "watchdog-sargas"
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main (with tags for auto-rollback)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Playwright & Chromium for Live Check
+        working-directory: factory
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      # 1 žingsnis: Deterministinis Sargas — sąmoningai NEGAUNA jokių DI API raktų
+      - name: Run Deterministic Watchdog (No AI)
+        id: sargas
+        working-directory: factory
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WATCHDOG_MODE: ${{ inputs.mode || 'health_check' }}
+          FAILED_RUN_ID: ${{ github.event.workflow_run.id }}
+          FAILED_WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/watchdog.mjs
+
+      # 2 žingsnis: DI Gydytojas pažadinamas TIK jei Sargas nustatė realią kodo klaidą
+      - name: Install game dependencies for AI Doctor
+        if: steps.sargas.outputs.wake_doctor == 'true'
+        working-directory: game
+        run: npm install
+
+      - name: Run AI Doctor (strictly game/src/ via PR)
+        if: steps.sargas.outputs.wake_doctor == 'true'
+        working-directory: factory
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/doctor-fix.mjs
