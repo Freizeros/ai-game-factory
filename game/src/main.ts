@@ -1,3 +1,6 @@
+import { loadPlayerState, savePlayerState, computeClickPower, computeSpawnRate, computeRefractionRadius, balance } from './state';
+import { PlayerState } from './types';
+
 const rawCanvas = document.getElementById('game') as HTMLCanvasElement | null;
 if (!rawCanvas) {
   throw new Error('Canvas element #game not found');
@@ -19,9 +22,10 @@ interface Ripple {
 
 let width = 0;
 let height = 0;
-let clicks = 0;
-const ripples: Ripple[] = [];
+let ripples: Ripple[] = [];
 let audioCtx: AudioContext | null = null;
+
+const playerState: PlayerState = loadPlayerState();
 
 function playTone(freq: number): void {
   const AudioCtor =
@@ -60,9 +64,16 @@ window.addEventListener('resize', resize);
 resize();
 
 canvas.addEventListener('pointerdown', (e: PointerEvent) => {
-  clicks += 1;
+  const clickPower = computeClickPower(playerState);
+  playerState.shards += clickPower;
+  playerState.totalShardsEarned += clickPower;
+  if (playerState.shards > playerState.highScore) {
+    playerState.highScore = playerState.shards;
+  }
+  savePlayerState(playerState);
+
   ripples.push({ x: e.clientX, y: e.clientY, radius: 12, alpha: 1 });
-  playTone(320 + (clicks % 8) * 55);
+  playTone(320 + (playerState.totalShardsEarned % 8) * 55);
 });
 
 function render(): void {
@@ -100,15 +111,20 @@ function render(): void {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#e2e8f0';
   ctx.font = `700 ${Math.max(18, Math.floor(Math.min(width, height) * 0.045))}px system-ui, sans-serif`;
-  ctx.fillText('AI GAME FACTORY', cx, cy - r - 36);
+  ctx.fillText('PRISM SURGE', cx, cy - r - 48);
 
   ctx.fillStyle = '#38bdf8';
-  ctx.font = `700 ${Math.max(24, Math.floor(r * 0.55))}px system-ui, sans-serif`;
-  ctx.fillText(String(clicks), cx, cy);
+  ctx.font = `700 ${Math.max(28, Math.floor(r * 0.55))}px system-ui, sans-serif`;
+  ctx.fillText(`${playerState.shards} ${balance.currencyName}`, cx, cy);
+
+  const clickPow = computeClickPower(playerState);
+  const spawnRate = computeSpawnRate(playerState);
+  const radius = computeRefractionRadius(playerState);
 
   ctx.fillStyle = '#94a3b8';
-  ctx.font = '500 15px system-ui, sans-serif';
-  ctx.fillText('Tap / Click anywhere to test Canvas + Audio', cx, cy + r + 36);
+  ctx.font = '500 14px system-ui, sans-serif';
+  ctx.fillText(`Click Power: +${clickPow} | Spawn: ${spawnRate.toFixed(2)}/s | Radius: ${radius}`, cx, cy + r + 36);
+  ctx.fillText('Tap / Click to refract beams & harvest Shards!', cx, cy + r + 62);
 
   requestAnimationFrame(render);
 }
