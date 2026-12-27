@@ -9,8 +9,8 @@ const PROVIDERS = {
   gemini: {
     family: 'google',
     envKey: 'GEMINI_API_KEY',
-    fallbackModels: ['gemini-4-hydrogen', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'],
-    fallbackVisionModels: ['gemini-3.6-flash', 'gemini-4-hydrogen']
+    fallbackModels: ['gemini-3.6-flash', 'gemini-3.5-flash-lite'],
+    fallbackVisionModels: ['gemini-3.6-flash', 'gemini-3.5-flash-lite']
   },
   groq: {
     family: 'open-weights',
@@ -112,14 +112,15 @@ function parseJsonStrict(raw) {
 
 function scoreGeminiModel(id) {
   let score = 0;
+  if (/flash-lite/i.test(id)) score += 60;
+  else if (/flash/i.test(id)) score += 50;
+  else if (/pro/i.test(id)) score += 20;
   const ver = id.match(/gemini-(\d+)(?:\.(\d+))?/i);
   if (ver) {
-    score += Number(ver[1]) * 100 + Number(ver[2] || 0) * 10;
+    score += Number(ver[1]) * 10 + Number(ver[2] || 0) * 2;
   }
-  if (/flash-lite/i.test(id)) score += 35;
-  else if (/flash/i.test(id)) score += 45;
-  else if (/hydrogen|pro/i.test(id)) score += 30;
-  if (/preview|exp/i.test(id)) score -= 5;
+  if (/3\.6-flash/i.test(id)) score += 15;
+  if (/preview|exp/i.test(id)) score -= 10;
   return score;
 }
 
@@ -155,7 +156,7 @@ async function discoverModels(providerName, apiKey, needsVision) {
   try {
     if (providerName === 'gemini') {
       const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+      const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
       if (res.status === 401 || res.status === 403) {
         const err = new Error(`Gemini auth klaida (HTTP ${res.status})`);
         err.status = res.status;
@@ -168,14 +169,14 @@ async function discoverModels(providerName, apiKey, needsVision) {
           .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
           .map((m) => String(m.name || '').replace(/^models\//, ''))
           .filter((id) => /^gemini-/i.test(id))
-          .filter((id) => !/embed|imagen|veo|tts|audio|live|aqa|robotics|computer-use|deep-research|lyria|-image/i.test(id))
+          .filter((id) => !/embed|imagen|veo|tts|audio|live|aqa|robotics|computer-use|deep-research|lyria|-image|argon|carbon|neon|helium|hydrogen/i.test(id))
           .sort((a, b) => scoreGeminiModel(b) - scoreGeminiModel(a))
-          .slice(0, 8);
+          .slice(0, 4);
       }
     } else if (providerName === 'groq') {
       const res = await fetch('https://api.groq.com/openai/v1/models', {
         headers: { Authorization: `Bearer ${apiKey}` },
-        signal: AbortSignal.timeout(15000)
+        signal: AbortSignal.timeout(12000)
       });
       if (res.status === 401 || res.status === 403) {
         const err = new Error(`Groq auth klaida (HTTP ${res.status})`);
@@ -192,12 +193,12 @@ async function discoverModels(providerName, apiKey, needsVision) {
           .filter((id) => !/whisper|tts|guard|safeguard|orpheus|playai|audio|speech|transcribe|moderation|embed/i.test(id))
           .filter((id) => (!needsVision ? true : /vision|scout|maverick|llama-4/i.test(id)))
           .sort((a, b) => scoreGroqModel(b) - scoreGroqModel(a))
-          .slice(0, 8);
+          .slice(0, 4);
       }
     } else if (providerName === 'openrouter') {
       const res = await fetch('https://openrouter.ai/api/v1/models', {
         headers: { Authorization: `Bearer ${apiKey}` },
-        signal: AbortSignal.timeout(15000)
+        signal: AbortSignal.timeout(12000)
       });
       if (res.ok) {
         const data = await res.json();
@@ -209,7 +210,7 @@ async function discoverModels(providerName, apiKey, needsVision) {
           .filter((m) => (!needsVision ? true : Array.isArray(m.architecture?.input_modalities) && m.architecture.input_modalities.includes('image')))
           .sort((a, b) => scoreOpenRouterModel(b) - scoreOpenRouterModel(a))
           .map((m) => m.id)
-          .slice(0, 8);
+          .slice(0, 4);
       }
     }
   } catch (err) {
@@ -368,7 +369,7 @@ export async function callAI({
   images = [],
   maxTokens = 4096,
   temperature = 0.3,
-  timeoutMs = 35000,
+  timeoutMs = 25000,
   forceProvider = null,
   excludeProviders = []
 }) {
@@ -439,20 +440,18 @@ export async function callAI({
           }
 
           if (status === 429 || status >= 500) {
-            await sleep(1000);
+            await sleep(500);
           }
         }
       }
       return null;
     };
 
-    // 1. Pirmiausia bandome greitus, jau patikrintus modelius iš registro
     const cachedModels = registry[mode]?.[providerName] || [];
     const fastHit = await tryList(cachedModels);
     if (fastHit) return fastHit;
     if (providerAuthFailed) continue;
 
-    // 2. Jei registras tuščias arba modeliai nebeveikia — atliekame gyvą paiešką
     try {
       const liveModels = await discoverModels(providerName, apiKey, needsVision);
       const liveHit = await tryList(liveModels);
