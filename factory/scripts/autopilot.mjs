@@ -188,92 +188,105 @@ function startStaticServer(rootDir) {
 async function testViewport(browser, baseUrl, cfg) {
   const context = await browser.newContext({
     viewport: { width: cfg.width, height: cfg.height },
-    deviceScaleFactor: cfg.dpr || 1,
+    deviceScaleFactor: 1,
     hasTouch: Boolean(cfg.isMobile),
     isMobile: Boolean(cfg.isMobile)
   });
 
-  const page = await context.newPage();
   const consoleErrors = [];
   const pageErrors = [];
   const failedRequests = [];
+  let crashError = null;
+  let activeShot = null;
+  let renderCheck = { hasCanvas: false, width: 0, height: 0, colorBuckets: 0, bodyTextLen: 0 };
 
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') consoleErrors.push(msg.text().slice(0, 300));
-  });
-  page.on('pageerror', (err) => {
-    pageErrors.push(String(err.message || err).slice(0, 300));
-  });
-  page.on('response', (res) => {
-    if (res.status() >= 400 && res.url().startsWith(baseUrl)) {
-      failedRequests.push(`${res.status()} ${res.url()}`);
-    }
-  });
+  try {
+    const page = await context.newPage();
 
-  await page.goto(baseUrl, { waitUntil: 'networkidle', timeout: 25000 });
-  await page.waitForTimeout(800);
-
-  const startBtn = page.locator('button:visible').first();
-  if ((await startBtn.count()) > 0) {
-    await startBtn.click().catch(() => {});
-  } else {
-    await page.mouse.click(cfg.width * 0.5, cfg.height * 0.55);
-  }
-  await page.waitForTimeout(450);
-
-  const tapPoints = [
-    [0.5, 0.5],
-    [0.35, 0.45],
-    [0.65, 0.45],
-    [0.5, 0.35],
-    [0.42, 0.6],
-    [0.58, 0.55]
-  ];
-  for (const [rx, ry] of tapPoints) {
-    await page.mouse.click(cfg.width * rx, cfg.height * ry);
-    await page.waitForTimeout(150);
-  }
-  await page.waitForTimeout(450);
-
-  const activeShot = path.join(ARTIFACTS_DIR, `${cfg.name}-active.png`);
-  await page.screenshot({ path: activeShot });
-
-  const renderCheck = await page.evaluate(() => {
-    const canvas = document.querySelector('canvas');
-    const bodyText = (document.body?.innerText || '').trim();
-    if (!canvas) {
-      return { hasCanvas: false, width: 0, height: 0, colorBuckets: bodyText.length > 0 ? 2 : 0, bodyTextLen: bodyText.length };
-    }
-    const rect = canvas.getBoundingClientRect();
-    let colorBuckets = 0;
-    try {
-      const probe = document.createElement('canvas');
-      probe.width = 64;
-      probe.height = 64;
-      const pctx = probe.getContext('2d');
-      if (pctx) {
-        pctx.drawImage(canvas, 0, 0, 64, 64);
-        const data = pctx.getImageData(0, 0, 64, 64).data;
-        const set = new Set();
-        for (let i = 0; i < data.length; i += 4) {
-          set.add(`${data[i] >> 4},${data[i + 1] >> 4},${data[i + 2] >> 4}`);
-        }
-        colorBuckets = set.size;
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text().slice(0, 300));
+    });
+    page.on('pageerror', (err) => {
+      pageErrors.push(String(err.message || err).slice(0, 300));
+    });
+    page.on('crash', () => {
+      crashError = 'Renderer tab crashed during execution';
+    });
+    page.on('response', (res) => {
+      if (res.status() >= 400 && res.url().startsWith(baseUrl)) {
+        failedRequests.push(`${res.status()} ${res.url()}`);
       }
-    } catch {
-      colorBuckets = 2;
-    }
-    return {
-      hasCanvas: true,
-      width: Math.round(rect.width),
-      height: Math.round(rect.height),
-      colorBuckets,
-      bodyTextLen: bodyText.length
-    };
-  });
+    });
 
-  await context.close();
-  return { name: cfg.name, label: cfg.label, consoleErrors, pageErrors, failedRequests, renderCheck, activeShot };
+    await page.goto(baseUrl, { waitUntil: 'networkidle', timeout: 25000 });
+    await page.waitForTimeout(800);
+
+    const startBtn = page.locator('button:visible').first();
+    if ((await startBtn.count()) > 0) {
+      await startBtn.click({ timeout: 8000 }).catch(() => {});
+    } else {
+      await page.mouse.click(cfg.width * 0.5, cfg.height * 0.55);
+    }
+    await page.waitForTimeout(450);
+
+    const tapPoints = [
+      [0.5, 0.5],
+      [0.35, 0.45],
+      [0.65, 0.45],
+      [0.5, 0.35],
+      [0.42, 0.6],
+      [0.58, 0.55]
+    ];
+    for (const [rx, ry] of tapPoints) {
+      await page.mouse.click(cfg.width * rx, cfg.height * ry);
+      await page.waitForTimeout(180);
+    }
+    await page.waitForTimeout(450);
+
+    const shotPath = path.join(ARTIFACTS_DIR, `${cfg.name}-active.png`);
+    await page.screenshot({ path: shotPath, timeout: 15000 });
+    activeShot = shotPath;
+
+    renderCheck = await page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      const bodyText = (document.body?.innerText || '').trim();
+      if (!canvas) {
+        return { hasCanvas: false, width: 0, height: 0, colorBuckets: bodyText.length > 0 ? 2 : 0, bodyTextLen: bodyText.length };
+      }
+      const rect = canvas.getBoundingClientRect();
+      let colorBuckets = 0;
+      try {
+        const probe = document.createElement('canvas');
+        probe.width = 64;
+        probe.height = 64;
+        const pctx = probe.getContext('2d');
+        if (pctx) {
+          pctx.drawImage(canvas, 0, 0, 64, 64);
+          const data = pctx.getImageData(0, 0, 64, 64).data;
+          const set = new Set();
+          for (let i = 0; i < data.length; i += 4) {
+            set.add(`${data[i] >> 4},${data[i + 1] >> 4},${data[i + 2] >> 4}`);
+          }
+          colorBuckets = set.size;
+        }
+      } catch {
+        colorBuckets = 2;
+      }
+      return {
+        hasCanvas: true,
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        colorBuckets,
+        bodyTextLen: bodyText.length
+      };
+    });
+  } catch (err) {
+    crashError = String(err.message || err).slice(0, 300);
+  } finally {
+    await context.close().catch(() => {});
+  }
+
+  return { name: cfg.name, label: cfg.label, consoleErrors, pageErrors, failedRequests, crashError, renderCheck, activeShot };
 }
 
 async function runLocalQaAndVision() {
@@ -295,16 +308,25 @@ async function runLocalQaAndVision() {
   const viewports = [];
 
   try {
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({
+      headless: true,
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-gpu',
+        '--mute-audio'
+      ]
+    });
     const configs = [
-      { name: 'desktop-16x9', label: 'Desktop 16:9 (1280×720)', width: 1280, height: 720, dpr: 1, isMobile: false },
-      { name: 'mobile-9x16', label: 'Mobile 9:16 (390×844)', width: 390, height: 844, dpr: 2, isMobile: true }
+      { name: 'desktop-16x9', label: 'Desktop 16:9 (1280×720)', width: 1280, height: 720, isMobile: false },
+      { name: 'mobile-9x16', label: 'Mobile 9:16 (390×844)', width: 390, height: 844, isMobile: true }
     ];
     for (const cfg of configs) {
       viewports.push(await testViewport(browser, url, cfg));
     }
   } finally {
-    if (browser) await browser.close();
+    if (browser) await browser.close().catch(() => {});
     server.close();
   }
 
@@ -314,6 +336,12 @@ async function runLocalQaAndVision() {
   }
 
   for (const vp of viewports) {
+    if (vp.crashError) {
+      blockers.push(
+        `[${vp.name} BrowserCrash] Browser tab crashed during click/render: ${vp.crashError}. Fix infinite loops, runaway particle/floating-text arrays, or unsafe Web Audio API initialization.`
+      );
+      continue;
+    }
     for (const e of vp.pageErrors) blockers.push(`[${vp.name} PageError] ${e}`);
     for (const e of vp.consoleErrors) blockers.push(`[${vp.name} ConsoleError] ${e}`);
     for (const e of vp.failedRequests) blockers.push(`[${vp.name} HTTP] ${e}`);
@@ -326,22 +354,25 @@ async function runLocalQaAndVision() {
     }
   }
 
-  const desktopShot = viewports[0].activeShot;
-  const mobileShot = viewports[1].activeShot;
-  const images = [
-    { mimeType: 'image/png', base64: fs.readFileSync(desktopShot).toString('base64') },
-    { mimeType: 'image/png', base64: fs.readFileSync(mobileShot).toString('base64') }
-  ];
-
+  const desktopShot = viewports[0]?.activeShot || null;
+  const mobileShot = viewports[1]?.activeShot || null;
   let vision = { status: 'SKIPPED', provider: 'none', verdict: 'SKIPPED', score: null, blockers: [], minors: [], summary: '' };
-  try {
-    const vRes = await callAI({
-      role: 'vision',
-      system: `You are a strict QA Visual Auditor for minimalist procedural HTML5 Canvas games.
+
+  // Kviečiame Vision DI tik jei deterministiniai testai ir Playwright praėjo be lūžių (taupo API kvotą)
+  if (blockers.length === 0 && desktopShot && mobileShot && fs.existsSync(desktopShot) && fs.existsSync(mobileShot)) {
+    const images = [
+      { mimeType: 'image/png', base64: fs.readFileSync(desktopShot).toString('base64') },
+      { mimeType: 'image/png', base64: fs.readFileSync(mobileShot).toString('base64') }
+    ];
+
+    try {
+      const vRes = await callAI({
+        role: 'vision',
+        system: `You are a strict QA Visual Auditor for minimalist procedural HTML5 Canvas games.
 Image 1 is Desktop 16:9 (1280x720). Image 2 is Mobile 9:16 Portrait (390x844).
 Flag ONLY real defects as blockers: blank/broken screen, text overlapping unreadable, buttons/panels clipped outside left/right/bottom edges, terrible contrast.
 Minimalist procedural geometric graphics are intentional and good. Return ONLY valid JSON.`,
-      prompt: `Inspect Image 1 (16:9) and Image 2 (9:16). Return JSON:
+        prompt: `Inspect Image 1 (16:9) and Image 2 (9:16). Return JSON:
 {
   "verdict": "PASS" or "FAIL",
   "score": 1 to 10,
@@ -349,21 +380,22 @@ Minimalist procedural geometric graphics are intentional and good. Return ONLY v
   "minors": ["specific polish ideas to reach 9-10/10"],
   "summary": "1-sentence Lithuanian visual summary"
 }`,
-      images,
-      expectJson: true,
-      maxTokens: 1200,
-      temperature: 0.1,
-      timeoutMs: 40000
-    });
-    vision = { status: 'RAN', provider: `${vRes.provider}/${vRes.model}`, ...vRes.json };
-  } catch (err) {
-    console.warn(`[Autopilot Vision] Nepasiekiamas: ${err.message}`);
-    vision.summary = 'Vision DI laikinai nepasiekiamas';
-  }
+        images,
+        expectJson: true,
+        maxTokens: 1200,
+        temperature: 0.1,
+        timeoutMs: 40000
+      });
+      vision = { status: 'RAN', provider: `${vRes.provider}/${vRes.model}`, ...vRes.json };
+    } catch (err) {
+      console.warn(`[Autopilot Vision] Nepasiekiamas: ${err.message}`);
+      vision.summary = 'Vision DI laikinai nepasiekiamas';
+    }
 
-  if (vision.status === 'RAN' && vision.verdict === 'FAIL') {
-    const vb = Array.isArray(vision.blockers) ? vision.blockers.filter(Boolean) : [];
-    blockers.push(...(vb.length ? vb : ['Vision DI grąžino FAIL']).map((b) => `[Vision DI] ${b}`));
+    if (vision.status === 'RAN' && vision.verdict === 'FAIL') {
+      const vb = Array.isArray(vision.blockers) ? vision.blockers.filter(Boolean) : [];
+      blockers.push(...(vb.length ? vb : ['Vision DI grąžino FAIL']).map((b) => `[Vision DI] ${b}`));
+    }
   }
 
   return {
@@ -403,7 +435,8 @@ Strict rules:
 3. TypeScript strict mode is ON (strict, noUnusedLocals, noUnusedParameters). "tsc --noEmit && vite build" MUST pass with zero errors.
 4. Preserve all existing working gameplay while cleanly implementing the task.
 5. Responsive 16:9 desktop AND 9:16 mobile (390x844) guarantee: NEVER let panels, cards, buttons, or text clip outside edges. Clamp panel widths to Math.min(width - 24, maxPanelWidth), use compact typography/padding on narrow screens (width < 520), and always pass maxWidth to ctx.fillText(text, x, y, maxWidth).
-6. Return ONLY valid JSON with full contents of modified/created files.`;
+6. Browser stability & Web Audio safety: ALWAYS wrap Web Audio API creation/playback in try/catch (headless browsers may reject AudioContext), reuse a single AudioContext, cap active particles to <= 120 and floating texts to <= 40, and never create unbounded loops or oversized offscreen canvases.
+7. Return ONLY valid JSON with full contents of modified/created files.`;
 
   const prompt = `ISSUE #${issue.number}: ${issue.title}
 ${issue.body || ''}
@@ -437,7 +470,7 @@ async function callReviewer({ issue, diff, exportsSummary, excludeProvider }) {
   const system = `You are a Strict Senior Code Reviewer inspecting a compact git diff for an HTML5 TypeScript game.
 CRITICAL FACT: "tsc --noEmit && vite build" ALREADY PASSED with ZERO errors after applying this diff.
 All imports from unchanged files listed in EXISTING WORKSPACE EXPORTS are valid — NEVER flag them as missing.
-Check strictly for real runtime bugs, NaN math, missing core issue requirements, or UI overflowing 390px mobile screens.
+Check strictly for real runtime bugs, NaN math, missing core issue requirements, unbounded particle/audio creation, or UI overflowing 390px mobile screens.
 Keep response concise. Return ONLY valid JSON.`;
 
   const compactDiff = diff.slice(0, 11000);
@@ -474,6 +507,9 @@ Set verdict to "APPROVED" when blockers is empty.`;
 }
 
 async function proposePolishTask({ gdd, srcFiles, qa, completedTitles }) {
+  if (!qa.desktopShot || !qa.mobileShot) {
+    return { shouldPolish: false };
+  }
   const images = [
     { mimeType: 'image/png', base64: fs.readFileSync(qa.desktopShot).toString('base64') },
     { mimeType: 'image/png', base64: fs.readFileSync(qa.mobileShot).toString('base64') }
@@ -721,6 +757,10 @@ async function main() {
           break;
         }
         const currentQa = await runLocalQaAndVision();
+        if (!currentQa.ok) {
+          stopReason = `Dabartinė main versija nepraėjo bazinės QA: ${currentQa.blockers[0] || ''}`;
+          break;
+        }
         if (currentQa.vision.status === 'RAN' && Number(currentQa.vision.score) > 0) {
           baselineScore = Number(currentQa.vision.score);
           latestVisionScore = baselineScore;
