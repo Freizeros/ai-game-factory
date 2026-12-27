@@ -1,0 +1,841 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { chromium } from 'playwright';
+import { callAI } from '../lib/ai-router.mjs';
+import {
+  ghRequest,
+  ensureLabel,
+  listIssues,
+  createIssue,
+  setIssueLabels,
+  createPullRequest,
+  commentOnIssue
+} from '../lib/github.mjs';
+import { sendTelegram } from '../lib/telegram.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '../..');
+const FACTORY_DIR = path.resolve(__dirname, '..');
+const GAME_DIR = path.join(REPO_ROOT, 'game');
+const GAME_SRC_DIR = path.join(GAME_DIR, 'src');
+const DIST_DIR = path.join(GAME_DIR, 'dist');
+const ARTIFACTS_DIR = path.join(FACTORY_DIR, 'qa-artifacts');
+
+const MAX_CYCLES = Math.max(1, Math.min(12, Number(process.env.MAX_CYCLES || 6)));
+const ENABLE_POLISH = String(process.env.ENABLE_POLISH || 'true').toLowerCase() === 'true';
+const TARGET_VISION_SCORE = Math.max(7, Math.min(10, Number(process.env.TARGET_VISION_SCORE || 9)));
+const MAX_ATTEMPTS_PER_CYCLE = 3;
+const COOLDOWN_MS = 45000;
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.wasm': 'application/wasm'
+};
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function runCmd(cmd, args, cwd = REPO_ROOT) {
+  return execFileSync(cmd, args, {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 10 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+}
+
+function syncToOriginMain() {
+  runCmd('git', ['fetch', 'origin', 'main']);
+  runCmd('git', ['checkout', '-B', 'main', 'origin/main']);
+  runCmd('git', ['reset', '--hard', 'origin/main']);
+  runCmd('git', ['clean', '-fd', 'game/src']);
+}
+
+function rollbackWorkspace() {
+  runCmd('git', ['reset', '--hard', 'HEAD']);
+  runCmd('git', ['clean', '-fd', 'game/src']);
+}
+
+function readTextIfExists(relPath, maxChars = 14000) {
+  const full = path.join(REPO_ROOT, relPath);
+  if (!fs.existsSync(full)) return '';
+  return fs.readFileSync(full, 'utf8').slice(0, maxChars);
+}
+
+function collectGameSrcFiles() {
+  const result = {};
+  if (!fs.existsSync(GAME_SRC_DIR)) return result;
+
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (/\.(ts|json|css)$/i.test(entry.name)) {
+        const rel = path.relative(REPO_ROOT, full).replace(/\\/g, '/');
+        const content = fs.readFileSync(full, 'utf8');
+        if (content.length <= 45000) {
+          result[rel] = content;
+        }
+      }
+    }
+  };
+
+  walk(GAME_SRC_DIR);
+  return result;
+}
+
+function summarizeExports(srcFiles) {
+  const lines = [];
+  for (const [filePath, content] of Object.entries(srcFiles)) {
+    const matches = [...content.matchAll(/export\s+(?:async\s+)?(?:function|const|let|class|interface|type)\s+([A-Za-z0-9_]+)/g)];
+    const names = matches.map((m) => m[1]);
+    lines.push(`- ${filePath}: ${names.length ? names.join(', ') : '(no named exports)'}`);
+  }
+  return lines.join('\n');
+}
+
+function validateAllowedPath(relPath, action) {
+  const clean = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!/^game\/src\/[a-zA-Z0-9._/-]+$/.test(clean) || clean.includes('..')) {
+    throw new Error(`Draudžiamas failo kelias (leidžiama tik game/src/): "${relPath}"`);
+  }
+  if (action === 'delete' && (clean === 'game/src/main.ts' || clean === 'game/src/balance.json')) {
+    throw new Error(`Negalima ištrinti pagrindinio failo: "${clean}"`);
+  }
+  return clean;
+}
+
+function applyFileChanges(files) {
+  if (!Array.isArray(files) || files.length === 0) {
+    throw new Error('Programuotojas negrąžino jokių failų pakeitimų');
+  }
+  for (const f of files) {
+    const action = f.action === 'delete' ? 'delete' : 'write';
+    const rel = validateAllowedPath(f.path, action);
+    const full = path.join(REPO_ROOT, rel);
+
+    if (action === 'delete') {
+      if (fs.existsSync(full)) fs.unlinkSync(full);
+    } else {
+      if (typeof f.content !== 'string' || !f.content.trim()) {
+        throw new Error(`Tuščias failo turinys: ${rel}`);
+      }
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, f.content, 'utf8');
+    }
+  }
+}
+
+function runGameBuild() {
+  try {
+    runCmd('npm', ['run', 'build'], GAME_DIR);
+    return { ok: true, output: '' };
+  } catch (err) {
+    const out = `${err.stdout || ''}\n${err.stderr || ''}`.trim();
+    return { ok: false, output: out.slice(0, 4000) };
+  }
+}
+
+function startStaticServer(rootDir) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const cleanUrl = (req.url || '/').split('?')[0];
+      const rel = cleanUrl === '/' ? 'index.html' : cleanUrl.replace(/^\/+/, '');
+      let fullPath = path.resolve(rootDir, rel);
+
+      if (!fullPath.startsWith(rootDir)) {
+        res.writeHead(403);
+        res.end('Forbidden');
+        return;
+      }
+      if (fs.existsSync(fullPath) && fs.statSync(fullPath).isDirectory()) {
+        fullPath = path.join(fullPath, 'index.html');
+      }
+      if (!fs.existsSync(fullPath)) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+
+      const ext = path.extname(fullPath).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+      fs.createReadStream(fullPath).pipe(res);
+    });
+
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, url: `http://127.0.0.1:${addr.port}/` });
+    });
+  });
+}
+
+async function testViewport(browser, baseUrl, cfg) {
+  const context = await browser.newContext({
+    viewport: { width: cfg.width, height: cfg.height },
+    deviceScaleFactor: cfg.dpr || 1,
+    hasTouch: Boolean(cfg.isMobile),
+    isMobile: Boolean(cfg.isMobile)
+  });
+
+  const page = await context.newPage();
+  const consoleErrors = [];
+  const pageErrors = [];
+  const failedRequests = [];
+
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text().slice(0, 300));
+  });
+  page.on('pageerror', (err) => {
+    pageErrors.push(String(err.message || err).slice(0, 300));
+  });
+  page.on('response', (res) => {
+    if (res.status() >= 400 && res.url().startsWith(baseUrl)) {
+      failedRequests.push(`${res.status()} ${res.url()}`);
+    }
+  });
+
+  await page.goto(baseUrl, { waitUntil: 'networkidle', timeout: 25000 });
+  await page.waitForTimeout(800);
+
+  const startBtn = page.locator('button:visible').first();
+  if ((await startBtn.count()) > 0) {
+    await startBtn.click().catch(() => {});
+  } else {
+    await page.mouse.click(cfg.width * 0.5, cfg.height * 0.55);
+  }
+  await page.waitForTimeout(450);
+
+  const tapPoints = [
+    [0.5, 0.5],
+    [0.35, 0.45],
+    [0.65, 0.45],
+    [0.5, 0.35],
+    [0.42, 0.6],
+    [0.58, 0.55]
+  ];
+  for (const [rx, ry] of tapPoints) {
+    await page.mouse.click(cfg.width * rx, cfg.height * ry);
+    await page.waitForTimeout(150);
+  }
+  await page.waitForTimeout(450);
+
+  const activeShot = path.join(ARTIFACTS_DIR, `${cfg.name}-active.png`);
+  await page.screenshot({ path: activeShot });
+
+  const renderCheck = await page.evaluate(() => {
+    const canvas = document.querySelector('canvas');
+    const bodyText = (document.body?.innerText || '').trim();
+    if (!canvas) {
+      return { hasCanvas: false, width: 0, height: 0, colorBuckets: bodyText.length > 0 ? 2 : 0, bodyTextLen: bodyText.length };
+    }
+    const rect = canvas.getBoundingClientRect();
+    let colorBuckets = 0;
+    try {
+      const probe = document.createElement('canvas');
+      probe.width = 64;
+      probe.height = 64;
+      const pctx = probe.getContext('2d');
+      if (pctx) {
+        pctx.drawImage(canvas, 0, 0, 64, 64);
+        const data = pctx.getImageData(0, 0, 64, 64).data;
+        const set = new Set();
+        for (let i = 0; i < data.length; i += 4) {
+          set.add(`${data[i] >> 4},${data[i + 1] >> 4},${data[i + 2] >> 4}`);
+        }
+        colorBuckets = set.size;
+      }
+    } catch {
+      colorBuckets = 2;
+    }
+    return {
+      hasCanvas: true,
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      colorBuckets,
+      bodyTextLen: bodyText.length
+    };
+  });
+
+  await context.close();
+  return { name: cfg.name, label: cfg.label, consoleErrors, pageErrors, failedRequests, renderCheck, activeShot };
+}
+
+async function runLocalQaAndVision() {
+  fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
+
+  // 1. 200 sesijų ekonomikos simuliacija
+  let simReport = { ok: true, summary: 'Praleista', blockers: [] };
+  try {
+    runCmd('node', ['scripts/sim-balance.mjs'], FACTORY_DIR);
+    const simPath = path.join(ARTIFACTS_DIR, 'sim-report.json');
+    if (fs.existsSync(simPath)) {
+      simReport = JSON.parse(fs.readFileSync(simPath, 'utf8'));
+    }
+  } catch (err) {
+    simReport = { ok: false, summary: 'Simuliacijos skripto klaida', blockers: [String(err.message || err).slice(0, 300)] };
+  }
+
+  // 2. Playwright 16:9 ir 9:16
+  const { server, url } = await startStaticServer(DIST_DIR);
+  let browser;
+  const viewports = [];
+
+  try {
+    browser = await chromium.launch({ headless: true });
+    const configs = [
+      { name: 'desktop-16x9', label: 'Desktop 16:9 (1280×720)', width: 1280, height: 720, dpr: 1, isMobile: false },
+      { name: 'mobile-9x16', label: 'Mobile 9:16 (390×844)', width: 390, height: 844, dpr: 2, isMobile: true }
+    ];
+    for (const cfg of configs) {
+      viewports.push(await testViewport(browser, url, cfg));
+    }
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+  }
+
+  const blockers = [];
+  if (!simReport.ok) {
+    blockers.push(...(simReport.blockers || ['Nepavyko ekonomikos simuliacija']).map((b) => `[Ekonomika] ${b}`));
+  }
+
+  for (const vp of viewports) {
+    for (const e of vp.pageErrors) blockers.push(`[${vp.name} PageError] ${e}`);
+    for (const e of vp.consoleErrors) blockers.push(`[${vp.name} ConsoleError] ${e}`);
+    for (const e of vp.failedRequests) blockers.push(`[${vp.name} HTTP] ${e}`);
+    if (!vp.renderCheck.hasCanvas && vp.renderCheck.bodyTextLen === 0) {
+      blockers.push(`[${vp.name}] Nerastas nei <canvas>, nei matomas UI.`);
+    } else if (vp.renderCheck.hasCanvas && (vp.renderCheck.width < 200 || vp.renderCheck.height < 200)) {
+      blockers.push(`[${vp.name}] Per mažas Canvas dydis (${vp.renderCheck.width}x${vp.renderCheck.height}).`);
+    } else if (vp.renderCheck.colorBuckets <= 1) {
+      blockers.push(`[${vp.name}] Ekranas atrodo tuščias (tik 1 spalva).`);
+    }
+  }
+
+  // 3. Vision DI (16:9 + 9:16)
+  const desktopShot = viewports[0].activeShot;
+  const mobileShot = viewports[1].activeShot;
+  const images = [
+    { mimeType: 'image/png', base64: fs.readFileSync(desktopShot).toString('base64') },
+    { mimeType: 'image/png', base64: fs.readFileSync(mobileShot).toString('base64') }
+  ];
+
+  let vision = { status: 'SKIPPED', provider: 'none', verdict: 'SKIPPED', score: null, blockers: [], minors: [], summary: '' };
+  try {
+    const vRes = await callAI({
+      role: 'vision',
+      system: `You are a strict QA Visual Auditor for minimalist procedural HTML5 Canvas games.
+Image 1 is Desktop 16:9 (1280x720). Image 2 is Mobile 9:16 Portrait (390x844).
+Flag ONLY real defects as blockers: blank/broken screen, text overlapping unreadable, buttons/panels clipped outside left/right/bottom edges, terrible contrast.
+Minimalist procedural geometric graphics are intentional and good. Return ONLY valid JSON.`,
+      prompt: `Inspect Image 1 (16:9) and Image 2 (9:16). Return JSON:
+{
+  "verdict": "PASS" or "FAIL",
+  "score": 1 to 10,
+  "blockers": ["critical visual defects only; empty if PASS"],
+  "minors": ["specific polish ideas to reach 9-10/10"],
+  "summary": "1-sentence Lithuanian visual summary"
+}`,
+      images,
+      expectJson: true,
+      maxTokens: 1500,
+      temperature: 0.1,
+      timeoutMs: 35000
+    });
+    vision = { status: 'RAN', provider: `${vRes.provider}/${vRes.model}`, ...vRes.json };
+  } catch (err) {
+    console.warn(`[Autopilot Vision] Nepasiekiamas: ${err.message}`);
+    vision.summary = 'Vision DI laikinai nepasiekiamas';
+  }
+
+  if (vision.status === 'RAN' && vision.verdict === 'FAIL') {
+    const vb = Array.isArray(vision.blockers) ? vision.blockers.filter(Boolean) : [];
+    blockers.push(...(vb.length ? vb : ['Vision DI grąžino FAIL']).map((b) => `[Vision DI] ${b}`));
+  }
+
+  return {
+    ok: blockers.length === 0,
+    blockers,
+    simReport,
+    viewports,
+    vision,
+    desktopShot,
+    mobileShot
+  };
+}
+
+async function pickNextOpenIssue() {
+  const issues = (await listIssues({ state: 'open', labels: ['ai-task'] }))
+    .filter((i) => !i.pull_request)
+    .sort((a, b) => a.number - b.number);
+
+  const hasLabel = (issue, name) => (issue.labels || []).some((l) => l.name === name);
+  const eligible = issues.filter((i) => !hasLabel(i, 'status:blocked') && !hasLabel(i, 'status:in-review'));
+  return eligible.find((i) => hasLabel(i, 'status:ready')) || eligible[0] || null;
+}
+
+async function callBuilder({ issue, gdd, srcFiles, feedback }) {
+  const filesBlock = Object.entries(srcFiles)
+    .map(([p, content]) => `--- FILE: ${p} ---\n${content}`)
+    .join('\n\n');
+
+  const feedbackBlock = feedback
+    ? `\n\nPREVIOUS ATTEMPT FAILED — FIX EVERY SINGLE ITEM BELOW:\n${feedback}`
+    : '';
+
+  const system = `You are a Senior TypeScript HTML5 Canvas Game Developer.
+Strict rules:
+1. Modify or create files ONLY inside "game/src/". Never touch factory/, docs/, .github/, or package.json.
+2. Zero external dependencies or assets: pure TypeScript, HTML5 Canvas 2D, and Web Audio API.
+3. TypeScript strict mode is ON (strict, noUnusedLocals, noUnusedParameters). "tsc --noEmit && vite build" MUST pass with zero errors.
+4. Preserve all existing working gameplay while cleanly implementing the task.
+5. Responsive 16:9 desktop AND 9:16 mobile (390x844) guarantee: NEVER let panels, cards, buttons, or text clip outside edges. Clamp panel widths to Math.min(width - 24, maxPanelWidth), use compact typography/padding on narrow screens (width < 520), and always pass maxWidth to ctx.fillText(text, x, y, maxWidth).
+6. Return ONLY valid JSON with full contents of modified/created files.`;
+
+  const prompt = `ISSUE #${issue.number}: ${issue.title}
+${issue.body || ''}
+
+GDD SUMMARY (docs/GDD.md):
+${gdd}
+
+CURRENT FILES IN game/src/:
+${filesBlock}${feedbackBlock}
+
+Return ONLY valid JSON:
+{
+  "summary": "Short 1-2 sentence summary of changes",
+  "files": [
+    { "path": "game/src/example.ts", "action": "write", "content": "full file content" }
+  ]
+}`;
+
+  return callAI({
+    role: 'builder',
+    system,
+    prompt,
+    expectJson: true,
+    maxTokens: 8192,
+    temperature: 0.2,
+    timeoutMs: 45000
+  });
+}
+
+async function callReviewer({ issue, diff, exportsSummary, excludeProvider }) {
+  const system = `You are a Strict Senior Code Reviewer inspecting a git diff for an HTML5 TypeScript game.
+CRITICAL FACT: "tsc --noEmit && vite build" ALREADY PASSED with ZERO errors after applying this diff.
+All imports from unchanged files listed in EXISTING WORKSPACE EXPORTS are valid — NEVER flag them as missing.
+Check strictly for real runtime bugs, NaN math, missing core issue requirements, or UI overflowing 390px mobile screens.
+Return ONLY valid JSON.`;
+
+  const prompt = `ISSUE #${issue.number}: ${issue.title}
+${issue.body || ''}
+
+EXISTING WORKSPACE EXPORTS IN game/src/:
+${exportsSummary}
+
+GIT DIFF:
+\`\`\`diff
+${diff.slice(0, 24000)}
+\`\`\`
+
+Return JSON:
+{
+  "verdict": "APPROVED" or "CHANGES_REQUESTED",
+  "blockers": ["real critical bugs only; empty if APPROVED"],
+  "minors": ["optional polish notes"],
+  "summary": "1-sentence review verdict"
+}
+Set verdict to "APPROVED" when blockers is empty.`;
+
+  return callAI({
+    role: 'reviewer',
+    excludeProviders: [excludeProvider],
+    system,
+    prompt,
+    expectJson: true,
+    maxTokens: 2048,
+    temperature: 0.15,
+    timeoutMs: 30000
+  });
+}
+
+async function proposePolishTask({ gdd, srcFiles, qa, completedTitles }) {
+  const images = [
+    { mimeType: 'image/png', base64: fs.readFileSync(qa.desktopShot).toString('base64') },
+    { mimeType: 'image/png', base64: fs.readFileSync(qa.mobileShot).toString('base64') }
+  ];
+
+  const fileNames = Object.keys(srcFiles).join(', ');
+  const res = await callAI({
+    role: 'vision',
+    images,
+    system: `You are a Game Producer inspecting a playable HTML5 Active Short Incremental game (16:9 desktop & 9:16 mobile screenshots) to decide ONE small, high-impact polish improvement.
+Focus on real player experience: mobile 9:16 layout clarity, crisp HUD readability, juicy hit/combo particles, satisfying upgrade feedback, clear round-end transition, or sound polish.
+Do NOT invent huge new systems or break balance.json. If the game already looks clean, complete, and >= 9/10 quality, set "shouldPolish": false.
+Return ONLY valid JSON.`,
+    prompt: `Current Vision score: ${qa.vision.score ?? 'unknown'}/10
+Current Vision notes: ${(qa.vision.minors || []).join('; ') || qa.vision.summary}
+Existing files: ${fileNames}
+Already completed polish tasks: ${completedTitles.join('; ') || 'none'}
+GDD excerpt:
+${gdd.slice(0, 4500)}
+
+Return JSON:
+{
+  "shouldPolish": true or false,
+  "title": "Short polish task title",
+  "goal": "Exact, focused visual/UX/gameplay polish improvement",
+  "filesToTouch": ["game/src/main.ts"],
+  "acceptanceCriteria": ["Verifiable check 1", "Verifiable check 2"]
+}`,
+    expectJson: true,
+    maxTokens: 1800,
+    temperature: 0.25,
+    timeoutMs: 40000
+  });
+
+  return res.json;
+}
+
+async function mergePullRequestSafe(prNumber, title, branchName) {
+  await sleep(3000);
+  try {
+    await ghRequest(`/pulls/${prNumber}/merge`, {
+      method: 'PUT',
+      body: { merge_method: 'squash', commit_title: title }
+    });
+  } catch (err) {
+    if (err.status === 405 || err.status === 409) {
+      await sleep(4000);
+      await ghRequest(`/pulls/${prNumber}/merge`, {
+        method: 'PUT',
+        body: { merge_method: 'squash', commit_title: title }
+      });
+    } else {
+      throw err;
+    }
+  }
+  await ghRequest(`/git/refs/heads/${branchName}`, { method: 'DELETE' }).catch(() => {});
+}
+
+async function executeCycle({ issue, gdd, isPolish, baselineVisionScore }) {
+  syncToOriginMain();
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12);
+  const branchName = `autopilot/issue-${issue.number}-${stamp}`;
+  runCmd('git', ['checkout', '-b', branchName]);
+
+  const baseSrcFiles = collectGameSrcFiles();
+  let feedback = '';
+  let passedAll = false;
+  let lastSummary = '';
+  let lastReview = null;
+  let lastQa = null;
+  let builderInfo = '';
+  let reviewerInfo = '';
+  let attemptsUsed = 0;
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_CYCLE; attempt += 1) {
+    attemptsUsed = attempt;
+    console.log(`\n[Autopilot] Užduotis #${issue.number} — bandymas ${attempt}/${MAX_ATTEMPTS_PER_CYCLE}`);
+    rollbackWorkspace();
+
+    const builderRes = await callBuilder({ issue, gdd, srcFiles: baseSrcFiles, feedback });
+    builderInfo = `${builderRes.provider}/${builderRes.model}`;
+    const plan = builderRes.json;
+    lastSummary = plan?.summary || 'Atnaujintas žaidimo kodas';
+
+    try {
+      applyFileChanges(plan?.files);
+    } catch (err) {
+      feedback = `FILE GUARDRAIL ERROR: ${err.message}`;
+      continue;
+    }
+
+    const build = runGameBuild();
+    if (!build.ok) {
+      console.warn(`[Autopilot Build] Klaida: ${build.output.slice(0, 400)}`);
+      feedback = `TYPESCRIPT / VITE BUILD FAILED:\n${build.output}`;
+      continue;
+    }
+
+    runCmd('git', ['add', '-A', 'game/src']);
+    const diff = runCmd('git', ['diff', '--cached', '--', 'game/src']);
+    if (!diff.trim()) {
+      feedback = 'NO DIFF PRODUCED: Modify at least one file in game/src/.';
+      continue;
+    }
+
+    const exportsSummary = summarizeExports(collectGameSrcFiles());
+    const reviewRes = await callReviewer({
+      issue,
+      diff,
+      exportsSummary,
+      excludeProvider: builderRes.provider
+    });
+    reviewerInfo = `${reviewRes.provider}/${reviewRes.model}`;
+    lastReview = reviewRes.json;
+
+    const revBlockers = Array.isArray(lastReview?.blockers) ? lastReview.blockers.filter(Boolean) : [];
+    if (lastReview?.verdict !== 'APPROVED' || revBlockers.length > 0) {
+      console.warn(`[Autopilot Reviewer] Atmesta (${revBlockers.length} bloker.): ${revBlockers[0] || ''}`);
+      feedback = `CODE REVIEWER BLOCKERS:\n- ${revBlockers.join('\n- ')}`;
+      continue;
+    }
+
+    console.log('[Autopilot QA] Vykdoma 200 sesijų simuliacija + Playwright (16:9/9:16) + Vision DI...');
+    lastQa = await runLocalQaAndVision();
+
+    if (!lastQa.ok) {
+      console.warn(`[Autopilot QA] Nepraėjo: ${lastQa.blockers.join(' | ')}`);
+      feedback = `PLAYWRIGHT / VISION / SIM QA FAILED (FIX ALL VISUAL & RUNTIME DEFECTS):\n- ${lastQa.blockers.join('\n- ')}`;
+      continue;
+    }
+
+    if (lastQa.vision.status !== 'RAN') {
+      console.warn('[Autopilot QA] Vision DI buvo nepasiekiamas — saugumo sumetimais automatinis Merge praleidžiamas.');
+      feedback = 'Vision DI momentarily unavailable for final verification.';
+      continue;
+    }
+
+    const newScore = Number(lastQa.vision.score || 0);
+    if (isPolish && baselineVisionScore && newScore < baselineVisionScore) {
+      console.warn(`[Autopilot Regresija] Naujas balas (${newScore}) žemesnis nei bazinis (${baselineVisionScore}).`);
+      feedback = `VISUAL REGRESSION DETECTED: Vision score dropped from ${baselineVisionScore}/10 to ${newScore}/10 (${lastQa.vision.summary}). Improve layout clarity and visual quality.`;
+      continue;
+    }
+
+    passedAll = true;
+    break;
+  }
+
+  if (!passedAll) {
+    rollbackWorkspace();
+    syncToOriginMain();
+    await setIssueLabels(issue.number, ['ai-task', 'status:blocked']);
+    await commentOnIssue(
+      issue.number,
+      `🛑 **Autopilotas sustabdė užduotį po ${MAX_ATTEMPTS_PER_CYCLE} bandymų (atliktas rollback).**\n\nPaskutinė priežastis:\n\`\`\`\n${feedback.slice(0, 1800)}\n\`\`\``
+    );
+    return { merged: false, issue, reason: feedback.slice(0, 180) };
+  }
+
+  runCmd('git', ['commit', '-m', `${isPolish ? 'polish' : 'feat'}(issue-${issue.number}): ${issue.title.slice(0, 56)}`]);
+  runCmd('git', ['push', '-u', 'origin', branchName]);
+
+  const prBody = [
+    `Closes #${issue.number}`,
+    '',
+    `## 🤖 Autopiloto atlikti pakeitimai`,
+    lastSummary,
+    '',
+    `## ✅ Praėję visi 4 kokybės filtrai`,
+    `- **Programuotojas ↔ Recenzentas:** \`${builderInfo}\` ↔ \`${reviewerInfo}\` (${attemptsUsed}/${MAX_ATTEMPTS_PER_CYCLE} band.)`,
+    `- **Build (\`tsc --noEmit && vite build\`):** ✅ Praėjo`,
+    `- **200 sesijų simuliacija:** ✅ ${lastQa.simReport.summary}`,
+    `- **Playwright (16:9 & 9:16):** ✅ 0 klaidų`,
+    `- **Vision DI (\`${lastQa.vision.provider}\`):** ✅ **${lastQa.vision.verdict} (${lastQa.vision.score}/10)** — ${lastQa.vision.summary}`
+  ].join('\n');
+
+  const pr = await createPullRequest({
+    title: `[Autopilot #${issue.number}] ${issue.title}`,
+    body: prBody,
+    head: branchName,
+    base: 'main'
+  });
+
+  await mergePullRequestSafe(pr.number, pr.title, branchName);
+  await ghRequest(`/issues/${issue.number}`, {
+    method: 'PATCH',
+    body: { state: 'closed', labels: ['ai-task', ...(isPolish ? ['ai-polish'] : []), 'status:done'] }
+  });
+
+  syncToOriginMain();
+  console.log(`[Autopilot] ✅ PR #${pr.number} sėkmingai sujungtas į main (Vision: ${lastQa.vision.score}/10).`);
+
+  return {
+    merged: true,
+    issue,
+    prNumber: pr.number,
+    visionScore: Number(lastQa.vision.score || 0),
+    qa: lastQa
+  };
+}
+
+async function main() {
+  console.log(`=== 04 - Naktinis Autopilotas (max ciklų: ${MAX_CYCLES}, polish: ${ENABLE_POLISH}, tikslas: ${TARGET_VISION_SCORE}/10) ===`);
+
+  runCmd('git', ['config', 'user.name', 'ai-game-factory[bot]']);
+  runCmd('git', ['config', 'user.email', 'ai-game-factory[bot]@users.noreply.github.com']);
+
+  await ensureLabel('ai-task', '1d76db', 'Užduotis DI programuotojui');
+  await ensureLabel('ai-polish', 'a2eeef', 'Automatinis naktinis tobulinimas');
+  await ensureLabel('status:ready', '0e8a16', 'Paruošta vykdymui');
+  await ensureLabel('status:done', '0075ca', 'Užbaigta ir sujungta');
+  await ensureLabel('status:blocked', 'd93f0b', 'Sustabdyta po 3 bandymų');
+
+  const gdd = readTextIfExists('docs/GDD.md');
+  if (!gdd) {
+    throw new Error('Nerastas docs/GDD.md — pirmiausia sujunkite žaidimo plano PR.');
+  }
+
+  const mergedSteps = [];
+  const mergedPolish = [];
+  const blockedItems = [];
+  const completedPolishTitles = [];
+  let latestVisionScore = null;
+  let stopReason = 'Pasiektas nustatytas ciklų skaičius';
+
+  for (let cycle = 1; cycle <= MAX_CYCLES; cycle += 1) {
+    console.log(`\n================ CIKLAS ${cycle}/${MAX_CYCLES} ================`);
+    try {
+      syncToOriginMain();
+      let issue = await pickNextOpenIssue();
+      let isPolish = false;
+      let baselineScore = latestVisionScore;
+
+      if (!issue) {
+        if (!ENABLE_POLISH) {
+          stopReason = 'Visos suplanuotos užduotys užbaigtos (Auto-Polish išjungtas)';
+          break;
+        }
+
+        console.log('[Autopilot] Visos pradinės užduotys baigtos — vertiname dabartinę žaidimo kokybę...');
+        const build = runGameBuild();
+        if (!build.ok) {
+          stopReason = 'Dabartinė main versija nesusirenka — tobulinimas sustabdytas';
+          break;
+        }
+        const currentQa = await runLocalQaAndVision();
+        if (currentQa.vision.status === 'RAN' && Number(currentQa.vision.score) > 0) {
+          baselineScore = Number(currentQa.vision.score);
+          latestVisionScore = baselineScore;
+        }
+        console.log(`[Autopilot] Dabartinis Vision kokybės balas: ${baselineScore ?? '-'}/10`);
+
+        if (baselineScore !== null && baselineScore >= TARGET_VISION_SCORE) {
+          stopReason = `Žaidimas pasiekė tikslinį kokybės lygį (${baselineScore}/10 ≥ ${TARGET_VISION_SCORE}/10)`;
+          break;
+        }
+
+        const proposal = await proposePolishTask({
+          gdd,
+          srcFiles: collectGameSrcFiles(),
+          qa: currentQa,
+          completedTitles: completedPolishTitles
+        });
+
+        if (!proposal?.shouldPolish || !proposal?.title) {
+          stopReason = `Prodiuseris įvertino, kad žaidimas jau išbaigtas (${baselineScore ?? '-'}/10)`;
+          break;
+        }
+
+        const body = [
+          '### Automatinis tobulinimo tikslas (Naktinis Autopilotas)',
+          proposal.goal,
+          '',
+          '### Failai (`game/src/`)',
+          ...(proposal.filesToTouch || ['game/src/main.ts']).map((f) => `- \`${f}\``),
+          '',
+          '### Priėmimo kriterijai',
+          ...(proposal.acceptanceCriteria || []).map((c) => `- [ ] ${c}`)
+        ].join('\n');
+
+        issue = await createIssue({
+          title: `[Polish] ${proposal.title}`,
+          body,
+          labels: ['ai-task', 'ai-polish', 'status:ready']
+        });
+        isPolish = true;
+        completedPolishTitles.push(proposal.title);
+      }
+
+      const res = await executeCycle({ issue, gdd, isPolish, baselineVisionScore: baselineScore });
+
+      if (res.merged) {
+        latestVisionScore = res.visionScore;
+        if (isPolish) mergedPolish.push(`#${issue.number} ${issue.title} (${res.visionScore}/10)`);
+        else mergedSteps.push(`#${issue.number} ${issue.title} (${res.visionScore}/10)`);
+      } else {
+        blockedItems.push(`#${issue.number} ${issue.title}`);
+        if (blockedItems.length >= 2) {
+          stopReason = 'Sustabdyta po 2 užblokuotų užduočių iš eilės (saugiklis)';
+          break;
+        }
+      }
+
+      if (cycle < MAX_CYCLES) {
+        console.log(`[Autopilot] Pauzė ${COOLDOWN_MS / 1000} sek. API limitų apsaugai...`);
+        await sleep(COOLDOWN_MS);
+      }
+    } catch (err) {
+      console.error(`[Autopilot] Ciklo klaida: ${err.message}`);
+      if (err.allAuthFailed) {
+        stopReason = 'Sustabdyta: API raktų klaida (401/403)';
+        break;
+      }
+      if (/Visi DI tiekėjai nepavyko|429/i.test(err.message)) {
+        stopReason = 'Pasiektas nemokamų DI API dienos/minutės limitas — likę pakeitimai išsaugoti saugiai';
+        break;
+      }
+      stopReason = `Techninė klaida: ${String(err.message).split('\n')[0].slice(0, 140)}`;
+      break;
+    }
+  }
+
+  // Jei bent vienas PR buvo sujungtas, paleidžiame GitHub Pages atnaujinimą
+  const totalMerged = mergedSteps.length + mergedPolish.length;
+  let deployTriggered = false;
+  if (totalMerged > 0) {
+    try {
+      await ghRequest('/actions/workflows/deploy-pages.yml/dispatches', {
+        method: 'POST',
+        body: { ref: 'main' }
+      });
+      deployTriggered = true;
+      console.log('[Autopilot] Paleistas GitHub Pages atnaujinimas.');
+    } catch (err) {
+      console.warn(`[Autopilot] Nepavyko paleisti deploy-pages.yml: ${err.message}`);
+    }
+  }
+
+  const repo = process.env.GITHUB_REPOSITORY || 'Freizeros/ai-game-factory';
+  const [owner, name] = repo.split('/');
+  const liveUrl = `https://${owner.toLowerCase()}.github.io/${name}/`;
+
+  const reportLines = [
+    '🌅 Naktinio Autopiloto santrauka',
+    '',
+    `✅ Sujungta PR: ${totalMerged} (Etapai: ${mergedSteps.length} | Tobulinimai: ${mergedPolish.length})`,
+    ...(mergedSteps.map((s) => `• ${s}`)),
+    ...(mergedPolish.map((p) => `✨ ${p}`)),
+    ...(blockedItems.length ? ['', `🛑 Užblokuota: ${blockedItems.join(', ')}`] : []),
+    '',
+    `👁️ Paskutinis Vision DI balas: ${latestVisionScore ? `${latestVisionScore}/10` : '—'}`,
+    `⏹️ Pabaigos priežastis: ${stopReason}`,
+    `🌐 Gyvas žaidimas${deployTriggered ? ' (atnaujinamas ~1 min.)' : ''}:`,
+    liveUrl
+  ];
+
+  await sendTelegram(reportLines.join('\n'));
+  console.log('\n' + reportLines.join('\n'));
+}
+
+main().catch(async (err) => {
+  console.error(err);
+  await sendTelegram(`❌ Naktinis Autopilotas sustojo dėl klaidos:\n${String(err.message || err).slice(0, 350)}`);
+  process.exit(1);
+});
