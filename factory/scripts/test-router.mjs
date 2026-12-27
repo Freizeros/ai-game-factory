@@ -7,15 +7,16 @@ async function testProvider(name) {
       role: 'builder',
       forceProvider: name,
       expectJson: true,
-      maxTokens: 120,
+      maxTokens: 1024,
       temperature: 0,
-      system: 'Return strictly valid JSON.',
+      system: 'Return strictly valid JSON only, no extra text.',
       prompt: 'Respond with JSON: {"status":"ok","provider_reply":"ready"}'
     });
     return { name, ok: true, model: res.model, reply: res.json?.status || 'ok' };
   } catch (err) {
     const isAuth = Boolean(err.authErrors?.length);
-    return { name, ok: false, isAuth, error: err.message.split('\n')[0] };
+    const shortErr = err.details?.[0] || err.message.split('\n')[0];
+    return { name, ok: false, isAuth, error: shortErr };
   }
 }
 
@@ -29,31 +30,33 @@ async function main() {
     results.push(await testProvider(p));
   }
 
-  // Patikriname, ar Kūrėjas ir Recenzentas automatiškai parenka skirtingus tiekėjus
   let crossCheckLine = 'Kryžminė rotacija: NEPAVYKO';
   try {
     const builder = await callAI({
       role: 'builder',
       expectJson: true,
-      maxTokens: 80,
+      maxTokens: 1024,
+      system: 'Return strictly valid JSON only.',
       prompt: 'Return JSON {"role":"builder"}'
     });
     const reviewer = await callAI({
       role: 'reviewer',
       excludeProviders: [builder.provider],
       expectJson: true,
-      maxTokens: 80,
+      maxTokens: 1024,
+      system: 'Return strictly valid JSON only.',
       prompt: 'Return JSON {"role":"reviewer"}'
     });
     crossCheckLine = `Kryžminė pora: ${builder.provider} (${builder.model}) ↔ ${reviewer.provider} (${reviewer.model})`;
   } catch (err) {
-    crossCheckLine = `Kryžminė rotacija: įspėjimas (${err.message.split('\n')[0]})`;
+    const shortErr = err.details?.[0] || err.message.split('\n')[0];
+    crossCheckLine = `Kryžminė rotacija: įspėjimas (${shortErr.slice(0, 120)})`;
   }
 
   const lines = results.map((r) => {
     if (r.ok) return `✅ ${r.name}: veikia (${r.model})`;
     if (r.isAuth) return `🔑 ${r.name}: raktas neteisingas arba trūksta (401/403)`;
-    return `⚠️ ${r.name}: laikinai nepasiekiamas (${r.error.slice(0, 80)})`;
+    return `⚠️ ${r.name}: ${r.error.slice(0, 110)}`;
   });
 
   const report = [
@@ -75,7 +78,7 @@ async function main() {
     process.exit(1);
   }
   if (!tg.ok) {
-    console.error('Telegram pranešimo nepavyko išsiųsti — patikrinkite TELEGRAM_BOT_TOKEN ir TELEGRAM_CHAT_ID.');
+    console.error('Telegram pranešimo nepavyko išsiųsti.');
     process.exit(1);
   }
 }
