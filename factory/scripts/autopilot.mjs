@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
-import { callAI } from '../lib/ai-router.mjs';
+import { callAI, clearSessionFailures } from '../lib/ai-router.mjs';
 import {
   ghRequest,
   ensureLabel,
@@ -29,6 +29,8 @@ const ENABLE_POLISH = String(process.env.ENABLE_POLISH || 'true').toLowerCase() 
 const TARGET_VISION_SCORE = Math.max(7, Math.min(10, Number(process.env.TARGET_VISION_SCORE || 9)));
 const MAX_ATTEMPTS_PER_CYCLE = 3;
 const COOLDOWN_MS = 45000;
+const RATE_LIMIT_WAIT_MS = 90000;
+const MAX_RATE_LIMIT_WAITS = 3;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -68,7 +70,7 @@ function rollbackWorkspace() {
   runCmd('git', ['clean', '-fd', 'game/src']);
 }
 
-function readTextIfExists(relPath, maxChars = 14000) {
+function readTextIfExists(relPath, maxChars = 12000) {
   const full = path.join(REPO_ROOT, relPath);
   if (!fs.existsSync(full)) return '';
   return fs.readFileSync(full, 'utf8').slice(0, maxChars);
@@ -277,7 +279,6 @@ async function testViewport(browser, baseUrl, cfg) {
 async function runLocalQaAndVision() {
   fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
 
-  // 1. 200 sesijų ekonomikos simuliacija
   let simReport = { ok: true, summary: 'Praleista', blockers: [] };
   try {
     runCmd('node', ['scripts/sim-balance.mjs'], FACTORY_DIR);
@@ -289,7 +290,6 @@ async function runLocalQaAndVision() {
     simReport = { ok: false, summary: 'Simuliacijos skripto klaida', blockers: [String(err.message || err).slice(0, 300)] };
   }
 
-  // 2. Playwright 16:9 ir 9:16
   const { server, url } = await startStaticServer(DIST_DIR);
   let browser;
   const viewports = [];
@@ -326,7 +326,6 @@ async function runLocalQaAndVision() {
     }
   }
 
-  // 3. Vision DI (16:9 + 9:16)
   const desktopShot = viewports[0].activeShot;
   const mobileShot = viewports[1].activeShot;
   const images = [
@@ -352,9 +351,9 @@ Minimalist procedural geometric graphics are intentional and good. Return ONLY v
 }`,
       images,
       expectJson: true,
-      maxTokens: 1500,
+      maxTokens: 1200,
       temperature: 0.1,
-      timeoutMs: 35000
+      timeoutMs: 40000
     });
     vision = { status: 'RAN', provider: `${vRes.provider}/${vRes.model}`, ...vRes.json };
   } catch (err) {
@@ -430,34 +429,35 @@ Return ONLY valid JSON:
     expectJson: true,
     maxTokens: 8192,
     temperature: 0.2,
-    timeoutMs: 45000
+    timeoutMs: 55000
   });
 }
 
 async function callReviewer({ issue, diff, exportsSummary, excludeProvider }) {
-  const system = `You are a Strict Senior Code Reviewer inspecting a git diff for an HTML5 TypeScript game.
+  const system = `You are a Strict Senior Code Reviewer inspecting a compact git diff for an HTML5 TypeScript game.
 CRITICAL FACT: "tsc --noEmit && vite build" ALREADY PASSED with ZERO errors after applying this diff.
 All imports from unchanged files listed in EXISTING WORKSPACE EXPORTS are valid — NEVER flag them as missing.
 Check strictly for real runtime bugs, NaN math, missing core issue requirements, or UI overflowing 390px mobile screens.
-Return ONLY valid JSON.`;
+Keep response concise. Return ONLY valid JSON.`;
 
+  const compactDiff = diff.slice(0, 11000);
   const prompt = `ISSUE #${issue.number}: ${issue.title}
-${issue.body || ''}
+${String(issue.body || '').slice(0, 1500)}
 
-EXISTING WORKSPACE EXPORTS IN game/src/:
+EXISTING EXPORTS (verified by tsc):
 ${exportsSummary}
 
-GIT DIFF:
+GIT DIFF (truncated if >11k chars):
 \`\`\`diff
-${diff.slice(0, 24000)}
+${compactDiff}
 \`\`\`
 
-Return JSON:
+Return compact JSON:
 {
   "verdict": "APPROVED" or "CHANGES_REQUESTED",
-  "blockers": ["real critical bugs only; empty if APPROVED"],
-  "minors": ["optional polish notes"],
-  "summary": "1-sentence review verdict"
+  "blockers": ["critical bugs only; empty array if APPROVED"],
+  "minors": ["max 2 short polish notes"],
+  "summary": "1-sentence verdict"
 }
 Set verdict to "APPROVED" when blockers is empty.`;
 
@@ -467,9 +467,9 @@ Set verdict to "APPROVED" when blockers is empty.`;
     system,
     prompt,
     expectJson: true,
-    maxTokens: 2048,
-    temperature: 0.15,
-    timeoutMs: 30000
+    maxTokens: 800,
+    temperature: 0.1,
+    timeoutMs: 35000
   });
 }
 
@@ -492,7 +492,7 @@ Current Vision notes: ${(qa.vision.minors || []).join('; ') || qa.vision.summary
 Existing files: ${fileNames}
 Already completed polish tasks: ${completedTitles.join('; ') || 'none'}
 GDD excerpt:
-${gdd.slice(0, 4500)}
+${gdd.slice(0, 4000)}
 
 Return JSON:
 {
@@ -503,7 +503,7 @@ Return JSON:
   "acceptanceCriteria": ["Verifiable check 1", "Verifiable check 2"]
 }`,
     expectJson: true,
-    maxTokens: 1800,
+    maxTokens: 1400,
     temperature: 0.25,
     timeoutMs: 40000
   });
@@ -573,7 +573,7 @@ async function executeCycle({ issue, gdd, isPolish, baselineVisionScore }) {
     }
 
     runCmd('git', ['add', '-A', 'game/src']);
-    const diff = runCmd('git', ['diff', '--cached', '--', 'game/src']);
+    const diff = runCmd('git', ['diff', '--cached', '-U1', '--', 'game/src']);
     if (!diff.trim()) {
       feedback = 'NO DIFF PRODUCED: Modify at least one file in game/src/.';
       continue;
@@ -697,6 +697,7 @@ async function main() {
   const blockedItems = [];
   const completedPolishTitles = [];
   let latestVisionScore = null;
+  let rateLimitWaits = 0;
   let stopReason = 'Pasiektas nustatytas ciklų skaičius';
 
   for (let cycle = 1; cycle <= MAX_CYCLES; cycle += 1) {
@@ -788,7 +789,17 @@ async function main() {
         break;
       }
       if (/Visi DI tiekėjai nepavyko|429/i.test(err.message)) {
-        stopReason = 'Pasiektas nemokamų DI API dienos/minutės limitas — likę pakeitimai išsaugoti saugiai';
+        rateLimitWaits += 1;
+        if (rateLimitWaits <= MAX_RATE_LIMIT_WAITS) {
+          console.log(
+            `[Autopilot] Laikinas limitas (${rateLimitWaits}/${MAX_RATE_LIMIT_WAITS}) — laukiama ${RATE_LIMIT_WAIT_MS / 1000} sek. ir kartojamas ciklas...`
+          );
+          await sleep(RATE_LIMIT_WAIT_MS);
+          clearSessionFailures();
+          cycle -= 1;
+          continue;
+        }
+        stopReason = 'Pasiektas nemokamų DI API limitas po 3 laukimo bandymų — likę pakeitimai išsaugoti saugiai';
         break;
       }
       stopReason = `Techninė klaida: ${String(err.message).split('\n')[0].slice(0, 140)}`;
@@ -796,7 +807,6 @@ async function main() {
     }
   }
 
-  // Jei bent vienas PR buvo sujungtas, paleidžiame GitHub Pages atnaujinimą
   const totalMerged = mergedSteps.length + mergedPolish.length;
   let deployTriggered = false;
   if (totalMerged > 0) {
@@ -820,8 +830,8 @@ async function main() {
     '🌅 Naktinio Autopiloto santrauka',
     '',
     `✅ Sujungta PR: ${totalMerged} (Etapai: ${mergedSteps.length} | Tobulinimai: ${mergedPolish.length})`,
-    ...(mergedSteps.map((s) => `• ${s}`)),
-    ...(mergedPolish.map((p) => `✨ ${p}`)),
+    ...mergedSteps.map((s) => `• ${s}`),
+    ...mergedPolish.map((p) => `✨ ${p}`),
     ...(blockedItems.length ? ['', `🛑 Užblokuota: ${blockedItems.join(', ')}`] : []),
     '',
     `👁️ Paskutinis Vision DI balas: ${latestVisionScore ? `${latestVisionScore}/10` : '—'}`,
