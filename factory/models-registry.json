@@ -1,11 +1,12 @@
 {
-  "updatedAt": "2026-12-27T19:09:33.668Z",
+  "updatedAt": "2026-12-27T19:36:18.414Z",
   "text": {
     "gemini": [
       "gemini-3.5-flash-lite",
       "gemini-3.6-flash"
     ],
     "groq": [
+      "qwen/qwen3.8-27b",
       "openai/gpt-oss-20b",
       "openai/gpt-oss-120b"
     ]
