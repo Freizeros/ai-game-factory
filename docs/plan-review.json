@@ -1,0 +1,20 @@
+{
+  "createdAt": "2026-12-27T18:36:04.602Z",
+  "slug": "prism-surge",
+  "title": "Prism Surge",
+  "iterationsUsed": 2,
+  "designer": "gemini/gemini-3.6-flash",
+  "skeptic": "groq/openai/gpt-oss-120b",
+  "review": {
+    "verdict": "APPROVED",
+    "score": 9,
+    "blockers": [],
+    "suggestions": [
+      "Align the pacing note for Round 1 (55 Shards) with the calculated base income (≈80 Shards) or clarify that chain‑reaction variance reduces the total.",
+      "Add explicit UI scaling rules for the 9:16 portrait layout to avoid canvas clipping on narrow phones.",
+      "Consider a tiny auto‑save checkpoint after each round to protect player progress.",
+      "Round the upgrade cost after each multiplication to whole numbers for cleaner UI display."
+    ]
+  },
+  "taskCount": 5
+}
