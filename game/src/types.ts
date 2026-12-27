@@ -1,3 +1,4 @@
+// game/src/types.ts
 export interface UpgradeConfig {
   id: string;
   name: string;
@@ -37,3 +38,18 @@ export interface PlayerState {
 }
 
 export type GameMode = 'menu' | 'playing' | 'round_summary';
+
+export interface Crystal {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+}
+
+export interface Ripple {
+  x: number;
+  y: number;
+  radius: number;
+  alpha: number;
+}
