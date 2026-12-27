@@ -1,0 +1,105 @@
+{
+  "roundDurationSec": 40,
+  "currencyName": "Shards",
+  "baseReward": 2,
+  "baseSpawnRatePerSec": 1,
+  "targetWinCurrency": 15000,
+  "upgrades": [
+    {
+      "id": "power",
+      "name": "Beam Core Power",
+      "description": "Increases base Shards dropped per laser prism hit.",
+      "baseCost": 10,
+      "costMultiplier": 1.45,
+      "maxLevel": 12,
+      "effectType": "click_power",
+      "effectValue": 1
+    },
+    {
+      "id": "density",
+      "name": "Prism Density",
+      "description": "Increases the spawn frequency of target crystal prisms.",
+      "baseCost": 15,
+      "costMultiplier": 1.5,
+      "maxLevel": 10,
+      "effectType": "spawn_rate",
+      "effectValue": 0.25
+    },
+    {
+      "id": "radius",
+      "name": "Refraction Radius",
+      "description": "Expands beam contact size and secondary detonation area.",
+      "baseCost": 30,
+      "costMultiplier": 1.55,
+      "maxLevel": 8,
+      "effectType": "radius_or_range",
+      "effectValue": 12
+    },
+    {
+      "id": "auto_emitter",
+      "name": "Orbital Emitter",
+      "description": "Deploys passive floating turrets that continuously fire auto-pulses.",
+      "baseCost": 60,
+      "costMultiplier": 1.6,
+      "maxLevel": 10,
+      "effectType": "auto_pulse",
+      "effectValue": 1
+    },
+    {
+      "id": "combo_mult",
+      "name": "Harmonic Resonance",
+      "description": "Boosts the payout multiplier gained from continuous hit combos.",
+      "baseCost": 120,
+      "costMultiplier": 1.65,
+      "maxLevel": 10,
+      "effectType": "combo_mult",
+      "effectValue": 0.2
+    },
+    {
+      "id": "crit_pulse",
+      "name": "Overcharge Core",
+      "description": "Grants a chance for pulses to critically explode for 4x Shards.",
+      "baseCost": 250,
+      "costMultiplier": 1.7,
+      "maxLevel": 10,
+      "effectType": "crit_chance",
+      "effectValue": 0.08
+    },
+    {
+      "id": "shard_flux",
+      "name": "Shard Flux Matrix",
+      "description": "Multiplies all Shard payouts directly across every source.",
+      "baseCost": 500,
+      "costMultiplier": 1.8,
+      "maxLevel": 8,
+      "effectType": "reward_mult",
+      "effectValue": 0.4
+    }
+  ],
+  "milestones": [
+    {
+      "id": "m1",
+      "name": "First Overcharge",
+      "targetValue": 100,
+      "rewardText": "Unlocks persistent laser beam trail graphics and +10% Shard output."
+    },
+    {
+      "id": "m2",
+      "name": "Harmonic Cascade",
+      "targetValue": 750,
+      "rewardText": "Unlocks double-split prism detonations upon critical hits."
+    },
+    {
+      "id": "m3",
+      "name": "Prism Convergence",
+      "targetValue": 3000,
+      "rewardText": "Auto-Emitters attack 50% faster."
+    },
+    {
+      "id": "m4",
+      "name": "Stellar Singularity",
+      "targetValue": 15000,
+      "rewardText": "Victory achieved! Unlocks Prestige Ascension Mode and infinite multipliers."
+    }
+  ]
+}
