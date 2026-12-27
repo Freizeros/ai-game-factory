@@ -61,12 +61,23 @@ export async function createIssue({ title, body, labels = [] }) {
   });
 }
 
+export async function getIssue(issueNumber) {
+  return ghRequest(`/issues/${issueNumber}`);
+}
+
 export async function listIssues({ state = 'open', labels = [] } = {}) {
   const params = new URLSearchParams({ state, per_page: '50' });
   if (labels.length > 0) {
     params.set('labels', labels.join(','));
   }
   return ghRequest(`/issues?${params.toString()}`);
+}
+
+export async function setIssueLabels(issueNumber, labels) {
+  return ghRequest(`/issues/${issueNumber}`, {
+    method: 'PATCH',
+    body: { labels }
+  });
 }
 
 export async function createPullRequest({ title, body, head, base = 'main' }) {
