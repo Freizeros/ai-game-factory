@@ -62,6 +62,16 @@ function collectGameSrcFiles() {
   return result;
 }
 
+function summarizeExports(srcFiles) {
+  const lines = [];
+  for (const [filePath, content] of Object.entries(srcFiles)) {
+    const matches = [...content.matchAll(/export\s+(?:async\s+)?(?:function|const|let|class|interface|type)\s+([A-Za-z0-9_]+)/g)];
+    const names = matches.map((m) => m[1]);
+    lines.push(`- ${filePath}: ${names.length ? names.join(', ') : '(no named exports)'}`);
+  }
+  return lines.join('\n');
+}
+
 function validateAllowedPath(relPath, action) {
   const clean = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
   if (!/^game\/src\/[a-zA-Z0-9._/-]+$/.test(clean) || clean.includes('..')) {
@@ -138,7 +148,7 @@ Strict rules:
 2. Zero external dependencies or assets: use pure TypeScript, HTML5 Canvas 2D, and Web Audio API.
 3. TypeScript strict mode is ON (strict, noUnusedLocals, noUnusedParameters). Zero warnings/errors allowed in "tsc --noEmit && vite build".
 4. Preserve existing working functionality while cleanly implementing the requested Issue.
-5. Keep code modular, crisp, and responsive for both 16:9 desktop and 9:16 mobile portrait viewports.
+5. Responsive 16:9 desktop AND 9:16 mobile (390x844) safety: NEVER draw panels, buttons, upgrade cards, or text wider than the viewport. Clamp panel/card widths to Math.min(width - 24, maxPanelWidth), use compact padding on narrow screens (width < 520), and always pass maxWidth to ctx.fillText(text, x, y, maxWidth) so zero text clips off left/right edges.
 6. Return ONLY valid JSON with full content of every file you create or modify.`;
 
   const prompt = `ISSUE #${issue.number}: ${issue.title}
@@ -173,19 +183,25 @@ Return ONLY valid JSON:
   });
 }
 
-async function callReviewer({ issue, diff, excludeProvider }) {
-  const system = `You are a Strict Senior Code Reviewer inspecting ONLY a git diff for an HTML5 TypeScript game.
+async function callReviewer({ issue, diff, exportsSummary, excludeProvider }) {
+  const system = `You are a Strict Senior Code Reviewer inspecting a git diff for an HTML5 TypeScript game.
+CRITICAL FACT: "tsc --noEmit && vite build" ALREADY PASSED with ZERO errors on this exact workspace after applying this diff.
+Therefore:
+- All imports from existing unchanged files in game/src/ (listed in EXISTING WORKSPACE EXPORTS) ARE VALID. NEVER raise a blocker claiming an imported function/type from an unchanged file is missing from the diff.
 Check strictly:
 1. Does the diff satisfy the Issue goal and acceptance criteria without breaking gameplay?
-2. Are there runtime bugs (null dereference, NaN economy values, division by zero, memory leaks, infinite loops, broken resize/touch input)?
+2. Are there real runtime bugs (null dereference, NaN economy values, division by zero, infinite loops, broken touch/click input, or UI overflowing 390px mobile width)?
 3. Are changes confined cleanly to game/src/ without hacks or placeholder TODOs?
 Classify issues strictly:
-- "blockers": MUST be fixed before merge (crashes, missing core requirement, broken math/economy, unusable UI).
+- "blockers": MUST be fixed before merge (real crashes, missing core requirement, broken math/economy, clipped mobile UI).
 - "minors": nice-to-have polish that should NOT block merging.
 Return ONLY valid JSON.`;
 
   const prompt = `ISSUE #${issue.number}: ${issue.title}
 ${issue.body || ''}
+
+EXISTING WORKSPACE EXPORTS IN game/src/ (already verified by tsc --noEmit):
+${exportsSummary}
 
 GIT DIFF TO REVIEW:
 \`\`\`diff
@@ -195,7 +211,7 @@ ${diff.slice(0, 24000)}
 Return JSON:
 {
   "verdict": "APPROVED" or "CHANGES_REQUESTED",
-  "blockers": ["critical issues only; empty array if APPROVED"],
+  "blockers": ["real critical issues only; empty array if APPROVED"],
   "minors": ["optional polish suggestions"],
   "summary": "1-sentence review verdict"
 }
@@ -287,10 +303,13 @@ async function main() {
       continue;
     }
 
-    console.log('[Reviewer] Siunčiamas tik git diff kryžminei patikrai...');
+    const updatedExports = summarizeExports(collectGameSrcFiles());
+
+    console.log('[Reviewer] Siunčiamas tik git diff + eksportų sąrašas kryžminei patikrai...');
     const reviewRes = await callReviewer({
       issue,
       diff,
+      exportsSummary: updatedExports,
       excludeProvider: builderRes.provider
     });
     reviewerInfo = `${reviewRes.provider}/${reviewRes.model}`;
