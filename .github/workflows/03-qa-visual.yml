@@ -1,0 +1,130 @@
+name: 03 - Automated QA & Vision Filter
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "game/**"
+      - "docs/balance.json"
+  workflow_run:
+    workflows: ["02 - Build Next Issue (Builder vs Reviewer)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull Request numeris (palikite tuščią, kad patikrintų dabartinę main versiją)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  qa-visual:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout factory scripts from main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Resolve target PR or branch
+        id: target
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_EVENT_NUM: ${{ github.event.pull_request.number }}
+          PR_EVENT_REF: ${{ github.event.pull_request.head.ref }}
+          INPUT_PR: ${{ inputs.pr_number }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const out = process.env.GITHUB_OUTPUT;
+            const repo = process.env.GITHUB_REPOSITORY;
+            const headers = {
+              Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
+              Accept: "application/vnd.github+json"
+            };
+            (async () => {
+              let ref = "main";
+              let prNum = "";
+              if (process.env.EVENT_NAME === "pull_request") {
+                ref = process.env.PR_EVENT_REF;
+                prNum = process.env.PR_EVENT_NUM;
+              } else if (process.env.INPUT_PR) {
+                const res = await fetch(`https://api.github.com/repos/${repo}/pulls/${process.env.INPUT_PR}`, { headers });
+                if (!res.ok) throw new Error(`PR #${process.env.INPUT_PR} nerastas`);
+                const pr = await res.json();
+                ref = pr.head.ref;
+                prNum = String(pr.number);
+              } else if (process.env.EVENT_NAME === "workflow_run") {
+                const res = await fetch(`https://api.github.com/repos/${repo}/pulls?state=open&sort=created&direction=desc&per_page=10`, { headers });
+                const prs = await res.json();
+                const found = Array.isArray(prs) ? prs.find((p) => String(p.head?.ref || "").startsWith("factory/issue-")) : null;
+                if (found) {
+                  ref = found.head.ref;
+                  prNum = String(found.number);
+                }
+              }
+              fs.appendFileSync(out, `ref=${ref}\npr_number=${prNum}\n`);
+              console.log(`Tikrinama šaka: ${ref} (PR: ${prNum || "nėra"})`);
+            })().catch((e) => { console.error(e); process.exit(1); });
+          '
+
+      - name: Load game files from target PR
+        if: steps.target.outputs.ref != 'main'
+        env:
+          TARGET_REF: ${{ steps.target.outputs.ref }}
+        run: |
+          git fetch origin "${TARGET_REF}"
+          rm -rf game/src
+          git checkout FETCH_HEAD -- game
+          git checkout FETCH_HEAD -- docs/balance.json 2>/dev/null || true
+
+      - name: Install & Build Game
+        working-directory: game
+        run: |
+          npm install
+          npm run build
+
+      - name: Run 200-Session Economy Simulation
+        working-directory: factory
+        run: node scripts/sim-balance.mjs
+
+      - name: Install Playwright & Chromium
+        working-directory: factory
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright (16:9 & 9:16) + Vision DI Audit
+        working-directory: factory
+        env:
+          PR_NUMBER: ${{ steps.target.outputs.pr_number }}
+          TARGET_REF: ${{ steps.target.outputs.ref }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/qa-visual.mjs
+
+      - name: Upload 16:9 & 9:16 Screenshots and Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-screenshots-and-report
+          path: factory/qa-artifacts
+          retention-days: 7
