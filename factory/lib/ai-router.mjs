@@ -15,7 +15,7 @@ const PROVIDERS = {
   groq: {
     family: 'open-weights',
     envKey: 'GROQ_API_KEY',
-    fallbackModels: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b'],
+    fallbackModels: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'],
     fallbackVisionModels: []
   },
   openrouter: {
@@ -39,6 +39,11 @@ const discoveredCache = new Map();
 const failedInSession = new Set();
 let registry = loadRegistry();
 let registryDirty = false;
+
+export function clearSessionFailures() {
+  failedInSession.clear();
+  console.log('[AI Router] Išvalyta laikina modelių blokada (po pauzės).');
+}
 
 function loadRegistry() {
   try {
@@ -280,7 +285,34 @@ async function callGemini({ apiKey, model, system, prompt, expectJson, images, m
   return text;
 }
 
-async function callOpenAICompatible({ baseUrl, apiKey, model, system, prompt, images, maxTokens, temperature, extraHeaders, timeoutMs }) {
+function extractMessageText(msg) {
+  if (!msg) return '';
+  if (typeof msg.content === 'string' && msg.content.trim()) {
+    return msg.content.trim();
+  }
+  if (Array.isArray(msg.content)) {
+    const joined = msg.content
+      .map((part) => (typeof part === 'string' ? part : part?.text || ''))
+      .join('\n')
+      .trim();
+    if (joined) return joined;
+  }
+  return '';
+}
+
+async function callOpenAICompatible({
+  providerName,
+  baseUrl,
+  apiKey,
+  model,
+  system,
+  prompt,
+  images,
+  maxTokens,
+  temperature,
+  extraHeaders,
+  timeoutMs
+}) {
   const messages = [];
   if (system) {
     messages.push({ role: 'system', content: system });
@@ -299,23 +331,48 @@ async function callOpenAICompatible({ baseUrl, apiKey, model, system, prompt, im
     messages.push({ role: 'user', content: prompt });
   }
 
+  // Pritaikome tokenų ir mąstymo parametrus pagal tiekėjo ribas
+  let effectiveMaxTokens = maxTokens;
   const body = {
     model,
     messages,
     temperature,
-    max_tokens: maxTokens
+    max_tokens: effectiveMaxTokens
   };
 
-  const res = await fetch(baseUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-      ...(extraHeaders || {})
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs)
-  });
+  if (providerName === 'groq') {
+    if (/qwen/i.test(model)) {
+      body.max_tokens = Math.min(effectiveMaxTokens, 800);
+    } else if (/gpt-oss/i.test(model)) {
+      body.max_tokens = Math.min(Math.max(effectiveMaxTokens, 1200), 1800);
+      body.reasoning_effort = 'low';
+    }
+  } else if (providerName === 'openrouter') {
+    body.max_tokens = Math.max(effectiveMaxTokens, 1600);
+    body.reasoning = { effort: 'low' };
+  }
+
+  const doPost = async (payload) =>
+    fetch(baseUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+        ...(extraHeaders || {})
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+
+  let res = await doPost(body);
+
+  // Jei konkretus modelis nepalaiko reasoning parametro, pakartojame be jo
+  if (res.status === 400 && (body.reasoning_effort || body.reasoning)) {
+    const retryBody = { ...body };
+    delete retryBody.reasoning_effort;
+    delete retryBody.reasoning;
+    res = await doPost(retryBody);
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -326,7 +383,7 @@ async function callOpenAICompatible({ baseUrl, apiKey, model, system, prompt, im
 
   const data = await res.json();
   const msg = data?.choices?.[0]?.message;
-  const text = typeof msg?.content === 'string' ? msg.content.trim() : '';
+  const text = extractMessageText(msg);
 
   if (!text) {
     throw new Error('Tiekėjas grąžino tuščią atsakymą');
@@ -340,6 +397,7 @@ async function invokeSingle(providerName, apiKey, model, opts) {
   }
   if (providerName === 'groq') {
     return callOpenAICompatible({
+      providerName,
       baseUrl: 'https://api.groq.com/openai/v1/chat/completions',
       apiKey,
       model,
@@ -348,6 +406,7 @@ async function invokeSingle(providerName, apiKey, model, opts) {
   }
   if (providerName === 'openrouter') {
     return callOpenAICompatible({
+      providerName,
       baseUrl: 'https://openrouter.ai/api/v1/chat/completions',
       apiKey,
       model,
@@ -369,7 +428,7 @@ export async function callAI({
   images = [],
   maxTokens = 4096,
   temperature = 0.3,
-  timeoutMs = 25000,
+  timeoutMs = 30000,
   forceProvider = null,
   excludeProviders = []
 }) {
