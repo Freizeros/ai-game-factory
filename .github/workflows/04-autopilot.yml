@@ -1,0 +1,77 @@
+name: 04 - Overnight Autopilot (Build + QA + Polish)
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_cycles:
+        description: "Maksimalus ciklų skaičius per šį paleidimą (rekomenduojama 4–6)"
+        required: true
+        default: "6"
+      enable_polish:
+        description: "Užbaigus 5 žingsnius, automatiškai tobulinti žaidimą?"
+        required: true
+        default: true
+        type: boolean
+      target_vision_score:
+        description: "Sustoti, kai Vision DI balas pasiekia (8 arba 9)"
+        required: true
+        default: "9"
+
+permissions:
+  contents: write
+  actions: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: "factory-autopilot"
+  cancel-in-progress: false
+
+jobs:
+  autopilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install game dependencies
+        working-directory: game
+        run: npm install
+
+      - name: Install Playwright & Chromium
+        working-directory: factory
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Run Overnight Autopilot
+        working-directory: factory
+        env:
+          MAX_CYCLES: ${{ inputs.max_cycles }}
+          ENABLE_POLISH: ${{ inputs.enable_polish }}
+          TARGET_VISION_SCORE: ${{ inputs.target_vision_score }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/autopilot.mjs
+
+      - name: Upload Final 16:9 & 9:16 Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autopilot-final-screenshots
+          path: factory/qa-artifacts
+          retention-days: 7
