@@ -1,0 +1,45 @@
+name: 02 - Build Next Issue (Builder vs Reviewer)
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "Konkretus Issue numeris (palikite tuščią, kad paimtų kitą eilėje)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  build-issue:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install game dependencies
+        working-directory: game
+        run: npm install
+
+      - name: Run Builder vs Code Reviewer
+        working-directory: factory
+        env:
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/build-issue.mjs
