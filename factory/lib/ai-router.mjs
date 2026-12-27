@@ -1,14 +1,21 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REGISTRY_PATH = path.resolve(__dirname, '../models-registry.json');
+
 const PROVIDERS = {
   gemini: {
     family: 'google',
     envKey: 'GEMINI_API_KEY',
-    fallbackModels: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
-    fallbackVisionModels: ['gemini-3.8-flash', 'gemini-3.5-flash-lite']
+    fallbackModels: ['gemini-4-hydrogen', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'],
+    fallbackVisionModels: ['gemini-3.6-flash', 'gemini-4-hydrogen']
   },
   groq: {
     family: 'open-weights',
     envKey: 'GROQ_API_KEY',
-    fallbackModels: [],
+    fallbackModels: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b'],
     fallbackVisionModels: []
   },
   openrouter: {
@@ -19,7 +26,6 @@ const PROVIDERS = {
   }
 };
 
-// Skirtingos tiekėjų eilės užtikrina kryžminę patikrą tarp skirtingų modelių šeimų
 const ROLE_ORDER = {
   designer: ['gemini', 'openrouter', 'groq'],
   skeptic: ['groq', 'openrouter', 'gemini'],
@@ -29,7 +35,48 @@ const ROLE_ORDER = {
   doctor: ['gemini', 'openrouter', 'groq']
 };
 
-const modelCache = new Map();
+const discoveredCache = new Map();
+const failedInSession = new Set();
+let registry = loadRegistry();
+let registryDirty = false;
+
+function loadRegistry() {
+  try {
+    if (fs.existsSync(REGISTRY_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8'));
+      return {
+        updatedAt: parsed.updatedAt || null,
+        text: parsed.text || {},
+        vision: parsed.vision || {}
+      };
+    }
+  } catch (err) {
+    console.warn(`[AI Router] Nepavyko perskaityti models-registry.json: ${err.message}`);
+  }
+  return { updatedAt: null, text: {}, vision: {} };
+}
+
+function recordWorkingModel(providerName, needsVision, model) {
+  const mode = needsVision ? 'vision' : 'text';
+  if (!registry[mode]) registry[mode] = {};
+  const prev = Array.isArray(registry[mode][providerName]) ? registry[mode][providerName] : [];
+  if (prev[0] === model) return;
+
+  registry[mode][providerName] = [model, ...prev.filter((m) => m !== model)].slice(0, 4);
+  registry.updatedAt = new Date().toISOString();
+  registryDirty = true;
+}
+
+export function saveModelRegistry() {
+  if (!registryDirty && fs.existsSync(REGISTRY_PATH)) {
+    return false;
+  }
+  registry.updatedAt = new Date().toISOString();
+  fs.writeFileSync(REGISTRY_PATH, JSON.stringify(registry, null, 2) + '\n', 'utf8');
+  registryDirty = false;
+  console.log('[AI Router] Atnaujintas factory/models-registry.json');
+  return true;
+}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -71,19 +118,17 @@ function scoreGeminiModel(id) {
   }
   if (/flash-lite/i.test(id)) score += 35;
   else if (/flash/i.test(id)) score += 45;
-  else if (/pro/i.test(id)) score += 20;
-  if (/latest/i.test(id)) score += 5;
+  else if (/hydrogen|pro/i.test(id)) score += 30;
   if (/preview|exp/i.test(id)) score -= 5;
   return score;
 }
 
 function scoreGroqModel(id) {
   let score = 0;
-  if (/llama-4|llama-3\.3|llama-3\.1|qwen|deepseek|gpt-oss|kimi|mistral|gemma/i.test(id)) score += 40;
+  if (/gpt-oss|qwen|llama|deepseek|kimi|mistral|gemma/i.test(id)) score += 40;
   if (/120b|70b|maverick/i.test(id)) score += 30;
   else if (/32b|27b|scout|20b/i.test(id)) score += 25;
   else if (/8b|instant/i.test(id)) score += 15;
-  if (/versatile|instruct/i.test(id)) score += 10;
   if (/compound/i.test(id)) score -= 15;
   return score;
 }
@@ -91,8 +136,8 @@ function scoreGroqModel(id) {
 function scoreOpenRouterModel(m) {
   const id = m.id || '';
   let score = 0;
-  if (/qwen|llama|deepseek|mistral|gemma|nemotron|glm|kimi/i.test(id)) score += 30;
-  if (/coder|instruct|70b|72b|120b|32b|27b/i.test(id)) score += 20;
+  if (/nemotron|qwen|llama|deepseek|mistral|gemma|glm|kimi/i.test(id)) score += 30;
+  if (/coder|instruct|super|70b|72b|120b|32b|27b/i.test(id)) score += 20;
   if ((m.context_length || 0) >= 32000) score += 10;
   if (/thinking|r1|reasoning/i.test(id)) score -= 5;
   return score;
@@ -100,8 +145,8 @@ function scoreOpenRouterModel(m) {
 
 async function discoverModels(providerName, apiKey, needsVision) {
   const cacheKey = `${providerName}:${needsVision ? 'vision' : 'text'}`;
-  if (modelCache.has(cacheKey)) {
-    return modelCache.get(cacheKey);
+  if (discoveredCache.has(cacheKey)) {
+    return discoveredCache.get(cacheKey);
   }
 
   const cfg = PROVIDERS[providerName];
@@ -125,7 +170,7 @@ async function discoverModels(providerName, apiKey, needsVision) {
           .filter((id) => /^gemini-/i.test(id))
           .filter((id) => !/embed|imagen|veo|tts|audio|live|aqa|robotics|computer-use|deep-research|lyria|-image/i.test(id))
           .sort((a, b) => scoreGeminiModel(b) - scoreGeminiModel(a))
-          .slice(0, 6);
+          .slice(0, 8);
       }
     } else if (providerName === 'groq') {
       const res = await fetch('https://api.groq.com/openai/v1/models', {
@@ -143,10 +188,11 @@ async function discoverModels(providerName, apiKey, needsVision) {
         discovered = (data.data || [])
           .filter((m) => m.active !== false)
           .map((m) => String(m.id || ''))
-          .filter((id) => id && !/whisper|tts|guard|safeguard|orpheus|playai|audio|speech|transcribe|moderation|embed/i.test(id))
+          .filter((id) => id && !id.startsWith('~'))
+          .filter((id) => !/whisper|tts|guard|safeguard|orpheus|playai|audio|speech|transcribe|moderation|embed/i.test(id))
           .filter((id) => (!needsVision ? true : /vision|scout|maverick|llama-4/i.test(id)))
           .sort((a, b) => scoreGroqModel(b) - scoreGroqModel(a))
-          .slice(0, 6);
+          .slice(0, 8);
       }
     } else if (providerName === 'openrouter') {
       const res = await fetch('https://openrouter.ai/api/v1/models', {
@@ -156,27 +202,29 @@ async function discoverModels(providerName, apiKey, needsVision) {
       if (res.ok) {
         const data = await res.json();
         discovered = (data.data || [])
-          .filter((m) => String(m.id || '').endsWith(':free'))
+          .filter((m) => {
+            const id = String(m.id || '');
+            return id.endsWith(':free') && !id.startsWith('~');
+          })
           .filter((m) => (!needsVision ? true : Array.isArray(m.architecture?.input_modalities) && m.architecture.input_modalities.includes('image')))
           .sort((a, b) => scoreOpenRouterModel(b) - scoreOpenRouterModel(a))
           .map((m) => m.id)
-          .slice(0, 6);
+          .slice(0, 8);
       }
     }
   } catch (err) {
     if (err.isAuthError) throw err;
-    console.warn(`[AI Router] Nepavyko automatiškai gauti ${providerName} modelių sąrašo: ${err.message}`);
+    console.warn(`[AI Router] Nepavyko gauti ${providerName} modelių sąrašo: ${err.message}`);
   }
 
   const fallbacks = needsVision ? cfg.fallbackVisionModels : cfg.fallbackModels;
   const combined = [...new Set([...discovered, ...fallbacks])];
-
-  console.log(`[AI Router] ${providerName} rasti modeliai (${needsVision ? 'vision' : 'text'}): ${combined.join(', ') || '(nėra)'}`);
-  modelCache.set(cacheKey, combined);
+  console.log(`[AI Router] ${providerName} gyva paieška (${needsVision ? 'vision' : 'text'}): ${combined.join(', ') || '(nėra)'}`);
+  discoveredCache.set(cacheKey, combined);
   return combined;
 }
 
-async function callGemini({ apiKey, model, system, prompt, expectJson, images, maxTokens, temperature }) {
+async function callGemini({ apiKey, model, system, prompt, expectJson, images, maxTokens, temperature, timeoutMs }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const parts = [{ text: prompt }];
@@ -208,7 +256,7 @@ async function callGemini({ apiKey, model, system, prompt, expectJson, images, m
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(60000)
+    signal: AbortSignal.timeout(timeoutMs)
   });
 
   if (!res.ok) {
@@ -231,7 +279,7 @@ async function callGemini({ apiKey, model, system, prompt, expectJson, images, m
   return text;
 }
 
-async function callOpenAICompatible({ baseUrl, apiKey, model, system, prompt, images, maxTokens, temperature, extraHeaders }) {
+async function callOpenAICompatible({ baseUrl, apiKey, model, system, prompt, images, maxTokens, temperature, extraHeaders, timeoutMs }) {
   const messages = [];
   if (system) {
     messages.push({ role: 'system', content: system });
@@ -265,7 +313,7 @@ async function callOpenAICompatible({ baseUrl, apiKey, model, system, prompt, im
       ...(extraHeaders || {})
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(60000)
+    signal: AbortSignal.timeout(timeoutMs)
   });
 
   if (!res.ok) {
@@ -320,10 +368,12 @@ export async function callAI({
   images = [],
   maxTokens = 4096,
   temperature = 0.3,
+  timeoutMs = 35000,
   forceProvider = null,
   excludeProviders = []
 }) {
   const needsVision = Array.isArray(images) && images.length > 0;
+  const mode = needsVision ? 'vision' : 'text';
   const baseOrder = forceProvider
     ? [forceProvider]
     : (ROLE_ORDER[role] || ROLE_ORDER.builder).filter((p) => !excludeProviders.includes(p));
@@ -343,65 +393,74 @@ export async function callAI({
       continue;
     }
 
-    let modelList = [];
+    const triedHere = new Set();
+    let providerAuthFailed = false;
+
+    const tryList = async (models) => {
+      for (const model of models) {
+        if (providerAuthFailed) return null;
+        const key = `${providerName}:${model}`;
+        if (triedHere.has(model) || failedInSession.has(key)) continue;
+        triedHere.add(model);
+
+        try {
+          console.log(`[AI Router] Role=${role} -> bandoma ${providerName}/${model}`);
+          const rawText = await invokeSingle(providerName, apiKey, model, {
+            system,
+            prompt,
+            expectJson,
+            images,
+            maxTokens,
+            temperature,
+            timeoutMs
+          });
+
+          const text = cleanModelOutput(rawText);
+          const json = expectJson ? parseJsonStrict(text) : null;
+
+          recordWorkingModel(providerName, needsVision, model);
+          console.log(`[AI Router] Pavyko: ${providerName}/${model}`);
+          return { provider: providerName, family: cfg.family, model, text, json };
+        } catch (err) {
+          const status = err.status || 0;
+          const isTimeout = err.name === 'TimeoutError' || /timeout|aborted/i.test(err.message);
+          const msg = `${providerName}/${model}: ${err.message}`;
+          console.warn(`[AI Router] Nepavyko (${status || (isTimeout ? 'TIMEOUT' : 'ERR')}): ${msg}`);
+          errors.push(msg);
+
+          if (status === 401 || status === 403 || err.isAuthError) {
+            authErrors.push({ provider: providerName, status, message: err.message });
+            providerAuthFailed = true;
+            return null;
+          }
+
+          if (status === 404 || status === 429 || status >= 500 || isTimeout) {
+            failedInSession.add(key);
+          }
+
+          if (status === 429 || status >= 500) {
+            await sleep(1000);
+          }
+        }
+      }
+      return null;
+    };
+
+    // 1. Pirmiausia bandome greitus, jau patikrintus modelius iš registro
+    const cachedModels = registry[mode]?.[providerName] || [];
+    const fastHit = await tryList(cachedModels);
+    if (fastHit) return fastHit;
+    if (providerAuthFailed) continue;
+
+    // 2. Jei registras tuščias arba modeliai nebeveikia — atliekame gyvą paiešką
     try {
-      modelList = await discoverModels(providerName, apiKey, needsVision);
+      const liveModels = await discoverModels(providerName, apiKey, needsVision);
+      const liveHit = await tryList(liveModels);
+      if (liveHit) return liveHit;
     } catch (err) {
       if (err.isAuthError) {
         errors.push(`${providerName}: ${err.message}`);
         authErrors.push({ provider: providerName, status: err.status || 401, message: err.message });
-        continue;
-      }
-    }
-
-    if (!modelList.length) {
-      errors.push(`${providerName}: nerasta jokių aktyvių modelių`);
-      continue;
-    }
-
-    let providerAuthFailed = false;
-
-    for (const model of modelList) {
-      if (providerAuthFailed) break;
-
-      try {
-        console.log(`[AI Router] Role=${role} -> bandoma ${providerName}/${model}`);
-        const rawText = await invokeSingle(providerName, apiKey, model, {
-          system,
-          prompt,
-          expectJson,
-          images,
-          maxTokens,
-          temperature
-        });
-
-        const text = cleanModelOutput(rawText);
-        const json = expectJson ? parseJsonStrict(text) : null;
-
-        console.log(`[AI Router] Pavyko: ${providerName}/${model}`);
-        return {
-          provider: providerName,
-          family: cfg.family,
-          model,
-          text,
-          json
-        };
-      } catch (err) {
-        const status = err.status || 0;
-        const msg = `${providerName}/${model}: ${err.message}`;
-        console.warn(`[AI Router] Nepavyko (${status || 'ERR'}): ${msg}`);
-        errors.push(msg);
-
-        if (status === 401 || status === 403 || err.isAuthError) {
-          authErrors.push({ provider: providerName, status, message: err.message });
-          providerAuthFailed = true;
-          continue;
-        }
-
-        if (status === 429 || status >= 500) {
-          await sleep(1500);
-          continue;
-        }
       }
     }
   }
