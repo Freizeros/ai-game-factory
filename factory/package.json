@@ -1,0 +1,9 @@
+{
+  "name": "ai-game-factory-orchestrator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test-health": "node scripts/test-router.mjs"
+  }
+}
