@@ -8,8 +8,11 @@ import {
   checkMilestones,
   balance,
 } from './state';
-import { GameMode, PlayerState } from './types';
+import { GameMode, PlayerState, Crystal, Ripple } from './types';
 import { drawUpgradeScreen, handleUItrasoundClick } from './ui';
+import { playLaserPulseSound, playDetonationSound, playPurchaseSound, playRoundEndSound } from './audio';
+import { spawnExplosion, spawnFloatingText, clearParticles } from './particles';
+import { renderGameScene } from './renderer';
 
 const rawCanvas = document.getElementById('game') as HTMLCanvasElement | null;
 if (!rawCanvas) {
@@ -23,79 +26,15 @@ if (!rawCtx) {
 }
 const ctx: CanvasRenderingContext2D = rawCtx;
 
-interface Ripple {
-  x: number;
-  y: number;
-  radius: number;
-  alpha: number;
-}
-
-interface Crystal {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  radius: number;
-}
-
 let width = 0;
 let height = 0;
 let ripples: Ripple[] = [];
 let crystals: Crystal[] = [];
-let audioCtx: AudioContext | null = null;
+let laserTrail: { x1: number; y1: number; x2: number; y2: number; alpha: number }[] = [];
 
 const playerState: PlayerState = loadPlayerState();
 let gameMode: GameMode = 'playing';
 let roundShardsEarned = 0;
-
-// --- Audio helper -------------------------------------------------------
-function playTone(freq: number): void {
-  const AudioCtor =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtor) return;
-  if (!audioCtx) {
-    audioCtx = new AudioCtor();
-  }
-  if (audioCtx.state === 'suspended') {
-    void audioCtx.resume();
-  }
-  const osc = audioCtx.createOscillator();
-  const gain = audioCtx.createGain();
-  osc.type = 'triangle';
-  osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-  osc.frequency.exponentialRampToValueAtTime(freq * 1.4, audioCtx.currentTime + 0.08);
-  gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.12);
-  osc.connect(gain);
-  gain.connect(audioCtx.destination);
-  osc.start();
-  osc.stop(audioCtx.currentTime + 0.12);
-}
-
-function playPurchaseSound(): void {
-  const AudioCtor =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtor) return;
-  if (!audioCtx) {
-    audioCtx = new AudioCtor();
-  }
-  if (audioCtx.state === 'suspended') {
-    void audioCtx.resume();
-  }
-  const osc = audioCtx.createOscillator();
-  const gain = audioCtx.createGain();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(587.33, audioCtx.currentTime);
-  osc.frequency.setValueAtTime(880, audioCtx.currentTime + 0.08);
-  gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.2);
-  osc.connect(gain);
-  gain.connect(audioCtx.destination);
-  osc.start();
-  osc.stop(audioCtx.currentTime + 0.2);
-}
 
 // --- Canvas resize ------------------------------------------------------
 function resize(): void {
@@ -121,6 +60,8 @@ function startNewRound(): void {
   savePlayerState(playerState);
   crystals = [];
   ripples = [];
+  laserTrail = [];
+  clearParticles();
   roundShardsEarned = 0;
   roundStart = performance.now();
   lastSpawn = performance.now();
@@ -152,7 +93,7 @@ function spawnCrystal(): void {
       y = Math.random() * height;
       break;
   }
-  const speed = 30 + Math.random() * 20;
+  const speed = 25 + Math.random() * 20;
   const angle = Math.atan2(height / 2 - y, width / 2 - x);
   crystals.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, radius: r });
 }
@@ -188,7 +129,6 @@ canvas.addEventListener('pointerdown', (e: PointerEvent) => {
         playPurchaseSound();
       },
       () => {
-        playTone(440);
         startNewRound();
       }
     );
@@ -211,13 +151,27 @@ canvas.addEventListener('pointerdown', (e: PointerEvent) => {
   if (chain.length === 0) return;
 
   let totalShardGain = 0;
-  for (const c of chain) {
+  let prevX = clientX;
+  let prevY = clientY;
+
+  chain.forEach((c, idx) => {
     const gain = clickPower;
     totalShardGain += gain;
-    ripples.push({ x: c.x, y: c.y, radius: 12, alpha: 1 });
-    const idx = crystals.indexOf(c);
-    if (idx >= 0) crystals.splice(idx, 1);
-  }
+    ripples.push({ x: c.x, y: c.y, radius: 10, alpha: 1 });
+    spawnExplosion(c.x, c.y, '#38bdf8', 10);
+    spawnFloatingText(c.x, c.y - 16, `+${gain}`, '#facc15');
+    laserTrail.push({ x1: prevX, y1: prevY, x2: c.x, y2: c.y, alpha: 1 });
+
+    playLaserPulseSound(idx);
+
+    const index = crystals.indexOf(c);
+    if (index >= 0) crystals.splice(index, 1);
+    prevX = c.x;
+    prevY = c.y;
+  });
+
+  playDetonationSound();
+
   playerState.shards += totalShardGain;
   playerState.totalShardsEarned += totalShardGain;
   roundShardsEarned += totalShardGain;
@@ -226,9 +180,6 @@ canvas.addEventListener('pointerdown', (e: PointerEvent) => {
   }
   checkMilestones(playerState);
   savePlayerState(playerState);
-
-  ripples.push({ x: clientX, y: clientY, radius: 12, alpha: 1 });
-  playTone(320 + (playerState.totalShardsEarned % 8) * 55);
 });
 
 // --- Main loop ---------------------------------------------------------
@@ -239,10 +190,10 @@ function render(): void {
   if (gameMode === 'playing') {
     if (running && elapsed >= roundDurationMs) {
       running = false;
+      playRoundEndSound();
       crystals.forEach((c) => {
         c.radius *= 0.5;
       });
-      // Transition to summary after short slow-mo
       setTimeout(() => {
         gameMode = 'round_summary';
         savePlayerState(playerState);
@@ -267,70 +218,18 @@ function render(): void {
       (c) => c.x > -c.radius && c.x < width + c.radius && c.y > -c.radius && c.y < height + c.radius
     );
 
-    for (let i = ripples.length - 1; i >= 0; i--) {
-      const rp = ripples[i];
-      rp.radius += 4;
-      rp.alpha -= 0.03;
-      if (rp.alpha <= 0) {
-        ripples.splice(i, 1);
-        continue;
-      }
-    }
-
-    // --- Drawing Playing State --------------------------------------- 
-    ctx.fillStyle = '#0b1020';
-    ctx.fillRect(0, 0, width, height);
-
-    for (const c of crystals) {
-      ctx.beginPath();
-      ctx.arc(c.x, c.y, c.radius, 0, Math.PI * 2);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = '#0b1020';
-      ctx.stroke();
-    }
-
-    for (const rp of ripples) {
-      ctx.beginPath();
-      ctx.arc(rp.x, rp.y, rp.radius, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(56, 189, 248, ${rp.alpha.toFixed(2)})`;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    }
-
-    const cx = width / 2;
-    const cy = height / 2;
-    const r = Math.min(width, height) * 0.16;
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = `700 ${Math.max(18, Math.floor(Math.min(width, height) * 0.045))}px system-ui, sans-serif`;
-    ctx.fillText('PRISM SURGE', cx, cy - r - 48, width - 24);
-
-    ctx.fillStyle = '#38bdf8';
-    ctx.font = `700 ${Math.max(28, Math.floor(r * 0.55))}px system-ui, sans-serif`;
-    ctx.fillText(`${playerState.shards} ${balance.currencyName}`, cx, cy, width - 24);
-
-    const clickPow = computeClickPower(playerState);
-    const spawnRate = computeSpawnRate(playerState);
-    const radius = computeRefractionRadius(playerState);
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '500 14px system-ui, sans-serif';
-    ctx.fillText(`Click Power: +${clickPow} | Spawn: ${spawnRate.toFixed(2)}/s | Radius: ${radius}`, cx, cy + r + 36, width - 24);
-
-    if (running) {
-      const remaining = Math.max(0, roundDurationMs - elapsed) / 1000;
-      ctx.fillStyle = '#facc15';
-      ctx.font = `600 ${Math.max(24, Math.floor(r * 0.4))}px system-ui, sans-serif`;
-      ctx.fillText(`Round: ${remaining.toFixed(1)}s`, cx, cy + r + 80, width - 24);
-    } else {
-      ctx.fillStyle = '#f87171';
-      ctx.font = `600 ${Math.max(24, Math.floor(r * 0.4))}px system-ui, sans-serif`;
-      ctx.fillText('Round Over', cx, cy + r + 80, width - 24);
-    }
+    renderGameScene(
+      ctx,
+      width,
+      height,
+      crystals,
+      ripples,
+      laserTrail,
+      playerState,
+      roundDurationMs,
+      elapsed,
+      running
+    );
   } else if (gameMode === 'round_summary') {
     drawUpgradeScreen(ctx, width, height, playerState, roundShardsEarned);
   }
