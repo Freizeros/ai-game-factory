@@ -37,7 +37,7 @@ export function renderGameScene(
   crystals: Crystal[],
   shards: Shard[],
   ripples: Ripple[],
-  laserTrail: { x1: number; y1: number; x2: number; y2: number; alpha: number }[],
+  laserTrail: { x1: number; y1: number; x2: number; y2: number; alpha: number; color?: string }[],
   cursorX: number,
   cursorY: number,
   auraRadius: number,
@@ -94,8 +94,8 @@ export function renderGameScene(
   if (Number.isFinite(cursorX) && Number.isFinite(cursorY)) {
     ctx.save();
     const auraGradient = ctx.createRadialGradient(cursorX, cursorY, auraRadius * 0.2, cursorX, cursorY, auraRadius);
-    auraGradient.addColorStop(0, 'rgba(56, 189, 248, 0.12)');
-    auraGradient.addColorStop(0.8, 'rgba(56, 189, 248, 0.04)');
+    auraGradient.addColorStop(0, 'rgba(56, 189, 248, 0.15)');
+    auraGradient.addColorStop(0.7, 'rgba(56, 189, 248, 0.05)');
     auraGradient.addColorStop(1, 'rgba(56, 189, 248, 0)');
 
     ctx.fillStyle = auraGradient;
@@ -103,7 +103,7 @@ export function renderGameScene(
     ctx.arc(cursorX, cursorY, auraRadius, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = isMouseDown ? 'rgba(56, 189, 248, 0.8)' : 'rgba(56, 189, 248, 0.35)';
+    ctx.strokeStyle = isMouseDown ? 'rgba(56, 189, 248, 0.9)' : 'rgba(56, 189, 248, 0.4)';
     ctx.lineWidth = isMouseDown ? 3 : 1.5;
     ctx.beginPath();
     ctx.arc(cursorX, cursorY, auraRadius, 0, Math.PI * 2);
@@ -121,30 +121,47 @@ export function renderGameScene(
     ctx.restore();
   }
 
-  // Draw laser trails
+  // Draw glowing refraction laser trails (tactile momentum juice)
   for (let i = laserTrail.length - 1; i >= 0; i--) {
     const t = laserTrail[i];
     if (!t) {
       laserTrail.splice(i, 1);
       continue;
     }
-    t.alpha -= 0.08;
+    t.alpha -= 0.06;
     if (t.alpha <= 0 || !Number.isFinite(t.alpha)) {
       laserTrail.splice(i, 1);
       continue;
     }
     ctx.save();
     const safeAlpha = Math.max(0, Math.min(1, t.alpha));
-    ctx.strokeStyle = `rgba(56, 189, 248, ${safeAlpha.toFixed(2)})`;
-    ctx.lineWidth = 2.5;
+    const trailColor = t.color || '#38bdf8';
+
+    // Outer glow pass
+    ctx.strokeStyle = trailColor;
+    ctx.shadowColor = trailColor;
+    ctx.shadowBlur = 12;
+    ctx.globalAlpha = safeAlpha * 0.6;
+    ctx.lineWidth = 5;
     ctx.beginPath();
     ctx.moveTo(t.x1, t.y1);
     ctx.lineTo(t.x2, t.y2);
     ctx.stroke();
+
+    // Inner bright core pass
+    ctx.strokeStyle = '#ffffff';
+    ctx.shadowBlur = 4;
+    ctx.globalAlpha = safeAlpha;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(t.x1, t.y1);
+    ctx.lineTo(t.x2, t.y2);
+    ctx.stroke();
+
     ctx.restore();
   }
-  if (laserTrail.length > 40) {
-    laserTrail = laserTrail.slice(laserTrail.length - 40);
+  if (laserTrail.length > 50) {
+    laserTrail = laserTrail.slice(laserTrail.length - 50);
   }
 
   // Draw Crystals (Large geometric polygons with HP bars)
@@ -169,12 +186,14 @@ export function renderGameScene(
       ctx.fillStyle = '#ffffff';
       c.flashTimer -= 0.016;
     } else {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
     }
     ctx.fill();
 
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = c.flashTimer > 0 ? '#ffffff' : '#38bdf8';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = c.flashTimer > 0 ? '#ffffff' : (c.color || '#38bdf8');
+    ctx.shadowColor = c.color || '#38bdf8';
+    ctx.shadowBlur = 10;
     ctx.stroke();
     ctx.restore();
 
@@ -189,7 +208,7 @@ export function renderGameScene(
 
       ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
       ctx.fillRect(barX, barY, barW, barH);
-      ctx.fillStyle = '#38bdf8';
+      ctx.fillStyle = c.color || '#38bdf8';
       ctx.fillRect(barX, barY, barW * hpPct, barH);
       ctx.restore();
     }
@@ -199,9 +218,11 @@ export function renderGameScene(
   for (const s of shards) {
     if (!s || !Number.isFinite(s.x) || !Number.isFinite(s.y)) continue;
     ctx.save();
-    ctx.fillStyle = '#facc15';
+    ctx.fillStyle = s.color || '#facc15';
+    ctx.shadowColor = s.color || '#facc15';
+    ctx.shadowBlur = 6;
     ctx.beginPath();
-    ctx.arc(s.x, s.y, 4, 0, Math.PI * 2);
+    ctx.arc(s.x, s.y, 4.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1;
@@ -216,7 +237,7 @@ export function renderGameScene(
       ripples.splice(i, 1);
       continue;
     }
-    rp.radius += 4;
+    rp.radius += 5;
     rp.alpha -= 0.05;
     if (rp.alpha <= 0 || !Number.isFinite(rp.alpha)) {
       ripples.splice(i, 1);
@@ -227,7 +248,9 @@ export function renderGameScene(
     ctx.arc(rp.x, rp.y, Math.max(1, rp.radius), 0, Math.PI * 2);
     const safeAlpha = Math.max(0, Math.min(1, rp.alpha));
     ctx.strokeStyle = rp.color || `rgba(56, 189, 248, ${safeAlpha.toFixed(2)})`;
-    ctx.lineWidth = 2;
+    ctx.shadowColor = rp.color || '#38bdf8';
+    ctx.shadowBlur = 8;
+    ctx.lineWidth = 2.5;
     ctx.stroke();
     ctx.restore();
   }
