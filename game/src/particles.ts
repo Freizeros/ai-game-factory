@@ -28,18 +28,19 @@ let particles: Particle[] = [];
 let floatingTexts: FloatingText[] = [];
 
 export function spawnExplosion(x: number, y: number, color: string = '#38bdf8', count: number = 12): void {
-  for (let i = 0; i < count; i++) {
+  const safeCount = Math.max(0, Math.min(MAX_PARTICLES, Math.floor(count)));
+  for (let i = 0; i < safeCount; i++) {
     if (particles.length >= MAX_PARTICLES) {
       particles.shift();
     }
     const angle = Math.random() * Math.PI * 2;
     const speed = 2 + Math.random() * 5;
     particles.push({
-      x,
-      y,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed,
-      radius: 2 + Math.random() * 3,
+      x: Number.isFinite(x) ? x : 0,
+      y: Number.isFinite(y) ? y : 0,
+      vx: Number.isFinite(Math.cos(angle) * speed) ? Math.cos(angle) * speed : 1,
+      vy: Number.isFinite(Math.sin(angle) * speed) ? Math.sin(angle) * speed : 1,
+      radius: Math.max(1, Math.min(20, 2 + Math.random() * 3)),
       color,
       alpha: 1,
       decay: 0.02 + Math.random() * 0.03,
@@ -52,8 +53,8 @@ export function spawnFloatingText(x: number, y: number, text: string, color: str
     floatingTexts.shift();
   }
   floatingTexts.push({
-    x,
-    y,
+    x: Number.isFinite(x) ? x : 0,
+    y: Number.isFinite(y) ? y : 0,
     text,
     color,
     alpha: 1,
@@ -65,39 +66,56 @@ export function spawnFloatingText(x: number, y: number, text: string, color: str
 export function updateParticles(): void {
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
+    if (!p) {
+      particles.splice(i, 1);
+      continue;
+    }
     p.x += p.vx;
     p.y += p.vy;
     p.alpha -= p.decay;
-    if (p.alpha <= 0 || p.radius <= 0) {
+    if (p.alpha <= 0 || p.radius <= 0 || !Number.isFinite(p.x) || !Number.isFinite(p.y)) {
       particles.splice(i, 1);
     }
   }
 
   for (let i = floatingTexts.length - 1; i >= 0; i--) {
     const ft = floatingTexts[i];
+    if (!ft) {
+      floatingTexts.splice(i, 1);
+      continue;
+    }
     ft.y += ft.vy;
     ft.life -= 0.025;
-    ft.alpha = Math.max(0, ft.life);
-    if (ft.life <= 0) {
+    ft.alpha = Math.max(0, Math.min(1, ft.life));
+    if (ft.life <= 0 || !Number.isFinite(ft.x) || !Number.isFinite(ft.y)) {
       floatingTexts.splice(i, 1);
     }
+  }
+
+  if (particles.length > MAX_PARTICLES) {
+    particles = particles.slice(particles.length - MAX_PARTICLES);
+  }
+  if (floatingTexts.length > MAX_FLOATING_TEXTS) {
+    floatingTexts = floatingTexts.slice(floatingTexts.length - MAX_FLOATING_TEXTS);
   }
 }
 
 export function drawParticles(ctx: CanvasRenderingContext2D): void {
   for (const p of particles) {
+    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
     ctx.save();
-    ctx.globalAlpha = p.alpha;
+    ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha));
     ctx.fillStyle = p.color;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, Math.max(0.5, p.radius), 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
   for (const ft of floatingTexts) {
+    if (!ft || !Number.isFinite(ft.x) || !Number.isFinite(ft.y)) continue;
     ctx.save();
-    ctx.globalAlpha = ft.alpha;
+    ctx.globalAlpha = Math.max(0, Math.min(1, ft.alpha));
     ctx.fillStyle = ft.color;
     ctx.font = '700 16px system-ui, sans-serif';
     ctx.textAlign = 'center';

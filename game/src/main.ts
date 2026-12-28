@@ -40,10 +40,10 @@ let roundShardsEarned = 0;
 // --- Canvas resize ------------------------------------------------------
 function resize(): void {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  width = window.innerWidth;
-  height = window.innerHeight;
-  canvas.width = Math.floor(width * dpr);
-  canvas.height = Math.floor(height * dpr);
+  width = Math.max(100, Math.floor(window.innerWidth));
+  height = Math.max(100, Math.floor(window.innerHeight));
+  canvas.width = Math.max(100, Math.floor(width * dpr));
+  canvas.height = Math.max(100, Math.floor(height * dpr));
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 
@@ -54,10 +54,11 @@ resize();
 const roundDurationMs = balance.roundDurationSec * 1000;
 let roundStart = performance.now();
 let lastSpawn = performance.now();
+let lastFrameTime = performance.now();
 let running = true;
 
 function startNewRound(): void {
-  playerState.runsPlayed += 1;
+  playerState.runsPlayed = Math.max(0, Math.floor(playerState.runsPlayed + 1));
   savePlayerState(playerState);
   crystals = [];
   ripples = [];
@@ -66,13 +67,14 @@ function startNewRound(): void {
   roundShardsEarned = 0;
   roundStart = performance.now();
   lastSpawn = performance.now();
+  lastFrameTime = performance.now();
   running = true;
   gameMode = 'playing';
 }
 
-// Spawn a crystal at a random edge with random velocity
+// Spawn a crystal at a random edge with clamped random velocity
 function spawnCrystal(): void {
-  const r = 12 + Math.random() * 8;
+  const r = Math.max(4, Math.min(50, 12 + Math.random() * 8));
   const side = Math.floor(Math.random() * 4);
   let x = 0,
     y = 0;
@@ -96,18 +98,21 @@ function spawnCrystal(): void {
   }
   const speed = 25 + Math.random() * 20;
   const angle = Math.atan2(height / 2 - y, width / 2 - x);
-  crystals.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, radius: r });
+  const vx = Number.isFinite(Math.cos(angle) * speed) ? Math.cos(angle) * speed : 10;
+  const vy = Number.isFinite(Math.sin(angle) * speed) ? Math.sin(angle) * speed : 10;
+  crystals.push({ x, y, vx, vy, radius: r });
 }
 
-// Find nearest crystal within radius
+// Find nearest crystal within radius with validation
 function findNearestCrystal(px: number, py: number, maxDist: number): Crystal | null {
   let nearest: Crystal | null = null;
   let bestDist = Infinity;
   for (const c of crystals) {
+    if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
     const dx = c.x - px;
     const dy = c.y - py;
     const dist = Math.hypot(dx, dy);
-    if (dist < bestDist && dist <= maxDist) {
+    if (Number.isFinite(dist) && dist < bestDist && dist <= maxDist) {
       bestDist = dist;
       nearest = c;
     }
@@ -120,6 +125,8 @@ canvas.addEventListener('pointerdown', (e: PointerEvent) => {
   const rect = canvas.getBoundingClientRect();
   const clientX = e.clientX - rect.left;
   const clientY = e.clientY - rect.top;
+
+  if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
 
   if (gameMode === 'menu') {
     handleUItrasoundClick(
@@ -160,14 +167,18 @@ canvas.addEventListener('pointerdown', (e: PointerEvent) => {
   }
 
   if (!running || gameMode !== 'playing') return;
-  const clickPower = computeClickPower(playerState);
-  const radius = computeRefractionRadius(playerState);
+  const clickPower = Math.max(1, Math.floor(computeClickPower(playerState)));
+  const radius = Math.max(10, Math.min(1000, computeRefractionRadius(playerState)));
   const chain: Crystal[] = [];
   let currentX = clientX;
   let currentY = clientY;
-  while (true) {
+  
+  let safetyLoop = 0;
+  while (safetyLoop < 50) {
+    safetyLoop++;
     const target = findNearestCrystal(currentX, currentY, radius);
     if (!target) break;
+    if (chain.includes(target)) break;
     chain.push(target);
     currentX = target.x;
     currentY = target.y;
@@ -196,9 +207,9 @@ canvas.addEventListener('pointerdown', (e: PointerEvent) => {
 
   playDetonationSound();
 
-  playerState.shards += totalShardGain;
-  playerState.totalShardsEarned += totalShardGain;
-  roundShardsEarned += totalShardGain;
+  playerState.shards = Math.max(0, Math.floor(playerState.shards + totalShardGain));
+  playerState.totalShardsEarned = Math.max(0, Math.floor(playerState.totalShardsEarned + totalShardGain));
+  roundShardsEarned = Math.max(0, Math.floor(roundShardsEarned + totalShardGain));
   if (playerState.shards > playerState.highScore) {
     playerState.highScore = playerState.shards;
   }
@@ -207,9 +218,14 @@ canvas.addEventListener('pointerdown', (e: PointerEvent) => {
 });
 
 // --- Main loop ---------------------------------------------------------
-function render(): void {
-  const now = performance.now();
-  const elapsed = now - roundStart;
+function render(currentTime: number): void {
+  const rawDt = (currentTime - lastFrameTime) / 1000;
+  lastFrameTime = currentTime;
+  const dt = Math.max(0, Math.min(0.1, Number.isFinite(rawDt) ? rawDt : 0.016));
+  void dt;
+
+  const now = currentTime;
+  const elapsed = Math.max(0, now - roundStart);
 
   if (gameMode === 'menu') {
     drawTitleScreen(ctx, width, height, playerState);
@@ -217,9 +233,9 @@ function render(): void {
     if (running && elapsed >= roundDurationMs) {
       running = false;
       playRoundEndSound();
-      crystals.forEach((c) => {
-        c.radius *= 0.5;
-      });
+      for (const c of crystals) {
+        c.radius = Math.max(2, c.radius * 0.5);
+      }
       setTimeout(() => {
         gameMode = 'round_summary';
         savePlayerState(playerState);
@@ -227,21 +243,35 @@ function render(): void {
     }
 
     if (running) {
-      const spawnRate = computeSpawnRate(playerState);
+      const spawnRate = Math.max(0.1, computeSpawnRate(playerState));
       const interval = 1000 / spawnRate;
-      while (now - lastSpawn >= interval) {
+      let spawnSafety = 0;
+      while (now - lastSpawn >= interval && spawnSafety < 10) {
         spawnCrystal();
         lastSpawn += interval;
+        spawnSafety++;
+      }
+      if (now - lastSpawn > interval * 5) {
+        lastSpawn = now;
       }
     }
 
     for (const c of crystals) {
-      c.x += c.vx;
-      c.y += c.vy;
+      if (Number.isFinite(c.vx) && Number.isFinite(c.vy)) {
+        c.x += c.vx;
+        c.y += c.vy;
+      }
     }
 
     crystals = crystals.filter(
-      (c) => c.x > -c.radius && c.x < width + c.radius && c.y > -c.radius && c.y < height + c.radius
+      (c) =>
+        c &&
+        Number.isFinite(c.x) &&
+        Number.isFinite(c.y) &&
+        c.x > -100 &&
+        c.x < width + 100 &&
+        c.y > -100 &&
+        c.y < height + 100
     );
 
     renderGameScene(

@@ -46,6 +46,8 @@ export function handleUItrasoundClick(
   onStartGame: () => void,
   onPrestige: () => void
 ): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+
   if (titleButton && x >= titleButton.x && x <= titleButton.x + titleButton.w && y >= titleButton.y && y <= titleButton.y + titleButton.h) {
     onStartGame();
     return true;
@@ -83,7 +85,7 @@ export function drawTitleScreen(ctx: CanvasRenderingContext2D, width: number, he
   const cx = width / 2;
   const isNarrow = width < 520;
   const maxPanelWidth = 440;
-  const panelWidth = Math.min(width - 24, maxPanelWidth);
+  const panelWidth = Math.max(100, Math.min(width - 24, maxPanelWidth));
   const panelX = (width - panelWidth) / 2;
 
   let currentY = isNarrow ? 60 : 80;
@@ -163,7 +165,7 @@ export function drawUpgradeScreen(
 
   const isNarrow = width < 520;
   const maxPanelWidth = 480;
-  const panelWidth = Math.min(width - 24, maxPanelWidth);
+  const panelWidth = Math.max(100, Math.min(width - 24, maxPanelWidth));
   const panelX = (width - panelWidth) / 2;
 
   let currentY = isNarrow ? 16 : 24;
@@ -185,7 +187,7 @@ export function drawUpgradeScreen(
   ctx.fillText(`Total Shards: ${state.shards} | Runs: ${state.runsPlayed}`, width / 2, currentY, panelWidth);
   currentY += isNarrow ? 26 : 34;
 
-  // Prestige Button Check if eligible (>= 15000 shards or milestones)
+  // Prestige Button Check if eligible
   const canPrestige = state.totalShardsEarned >= balance.targetWinCurrency;
   if (canPrestige) {
     const pW = panelWidth;
@@ -241,11 +243,11 @@ export function drawUpgradeScreen(
 
     ctx.fillStyle = '#e2e8f0';
     ctx.font = `700 ${isNarrow ? 12 : 13}px system-ui, sans-serif`;
-    ctx.fillText(`${up.name} (Lvl ${lvl}/${up.maxLevel})`, panelX + 12, currentY + 8, panelWidth - 110);
+    ctx.fillText(`${up.name} (Lvl ${lvl}/${up.maxLevel})`, panelX + 12, currentY + 8, Math.max(50, panelWidth - 110));
 
     ctx.fillStyle = '#94a3b8';
     ctx.font = `400 ${isNarrow ? 10 : 11}px system-ui, sans-serif`;
-    ctx.fillText(up.description, panelX + 12, currentY + 28, panelWidth - 110);
+    ctx.fillText(up.description, panelX + 12, currentY + 28, Math.max(50, panelWidth - 110));
 
     const btnW = 86;
     const btnH = 32;
