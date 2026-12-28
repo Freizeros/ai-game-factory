@@ -1,19 +1,29 @@
 name: 04 - Overnight Autopilot (Build + QA + Polish)
 
 on:
+  schedule:
+    - cron: "0 */2 * * *"
   workflow_dispatch:
     inputs:
-      max_cycles:
-        description: "Maksimalus ciklų skaičius per šį paleidimą (rekomenduojama 4–6)"
+      marathon_hours:
+        description: "Maratono trukmė valandomis (18 = dirba kas 2 val. per 18 val.; 0 = tik 1 paleidimas dabar)"
         required: true
-        default: "6"
+        default: "18"
+      cycles_per_run:
+        description: "Kiek ciklų atlikti per vieną 2 val. langą (rekomenduojama 2)"
+        required: true
+        default: "2"
+      max_total_prs:
+        description: "Maksimalus sujungtų PR skaičius per visą maratoną (rekomenduojama 10)"
+        required: true
+        default: "10"
       enable_polish:
-        description: "Užbaigus 5 žingsnius, automatiškai tobulinti žaidimą?"
+        description: "Užbaigus pradinius žingsnius, automatiškai tobulinti žaidimą?"
         required: true
         default: true
         type: boolean
       target_vision_score:
-        description: "Sustoti, kai Vision DI balas pasiekia (8 arba 9)"
+        description: "Tikslinis Vision DI balas (9 arba 10)"
         required: true
         default: "9"
 
@@ -30,7 +40,7 @@ concurrency:
 jobs:
   autopilot:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -43,22 +53,40 @@ jobs:
         with:
           node-version: "22"
 
+      # Greita 5 sek. patikra: jei maratonas neaktyvus, net nediegiame Playwright
+      - name: Check Marathon Schedule Status
+        id: gate
+        working-directory: factory
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/autopilot.mjs --check-only
+
       - name: Install game dependencies
+        if: steps.gate.outputs.should_run == 'true'
         working-directory: game
         run: npm install
 
       - name: Install Playwright & Chromium
+        if: steps.gate.outputs.should_run == 'true'
         working-directory: factory
         run: |
           npm install --no-save playwright
           npx playwright install --with-deps chromium
 
-      - name: Run Overnight Autopilot
+      - name: Run Autopilot
+        if: steps.gate.outputs.should_run == 'true'
         working-directory: factory
         env:
-          MAX_CYCLES: ${{ inputs.max_cycles }}
-          ENABLE_POLISH: ${{ inputs.enable_polish }}
-          TARGET_VISION_SCORE: ${{ inputs.target_vision_score }}
+          EVENT_NAME: ${{ github.event_name }}
+          MARATHON_HOURS: ${{ inputs.marathon_hours || '0' }}
+          MAX_CYCLES: ${{ inputs.cycles_per_run || '2' }}
+          MAX_TOTAL_PRS: ${{ inputs.max_total_prs || '10' }}
+          ENABLE_POLISH: ${{ inputs.enable_polish != '' && inputs.enable_polish || 'true' }}
+          TARGET_VISION_SCORE: ${{ inputs.target_vision_score || '9' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -69,7 +97,7 @@ jobs:
         run: node scripts/autopilot.mjs
 
       - name: Upload Final 16:9 & 9:16 Screenshots
-        if: always()
+        if: always() && steps.gate.outputs.should_run == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: autopilot-final-screenshots
