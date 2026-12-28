@@ -33,7 +33,7 @@ let height = 0;
 let ripples: Ripple[] = [];
 let crystals: Crystal[] = [];
 let shards: Shard[] = [];
-let laserTrail: { x1: number; y1: number; x2: number; y2: number; alpha: number }[] = [];
+let laserTrail: { x1: number; y1: number; x2: number; y2: number; alpha: number; color?: string }[] = [];
 
 const playerState: PlayerState = loadPlayerState();
 let gameMode: GameMode = 'menu';
@@ -44,6 +44,8 @@ let cursorY = 0;
 let isMouseDown = false;
 let combo = 0;
 let comboTimer = 0;
+let screenShakeTimer = 0;
+let screenShakeMagnitude = 0;
 
 // --- Canvas resize ------------------------------------------------------
 function resize(): void {
@@ -80,6 +82,8 @@ function startNewRound(): void {
   roundShardsEarned = 0;
   combo = 0;
   comboTimer = 0;
+  screenShakeTimer = 0;
+  screenShakeMagnitude = 0;
   roundStart = performance.now();
   lastSpawn = performance.now();
   lastFrameTime = performance.now();
@@ -119,6 +123,10 @@ function spawnCrystal(): void {
   const vy = Number.isFinite(Math.sin(angle) * speed) ? Math.sin(angle) * speed : 5;
   const hp = Math.floor(3 + Math.random() * 4);
 
+  // Vivid refraction color spectrum for crystals
+  const prismColors = ['#38bdf8', '#818cf8', '#c084fc', '#f472b6', '#34d399', '#facc15'];
+  const color = prismColors[Math.floor(Math.random() * prismColors.length)];
+
   crystals.push({
     x,
     y,
@@ -127,30 +135,36 @@ function spawnCrystal(): void {
     radius: r,
     maxHp: hp,
     hp,
-    sides: Math.floor(3 + Math.random() * 4), // triangle to hexagon
+    sides: Math.floor(3 + Math.random() * 4),
     rotation: Math.random() * Math.PI * 2,
     rotSpeed: (Math.random() - 0.5) * 1.5,
     flashTimer: 0,
+    color,
   });
 }
 
-// Shatter crystal into glowing shards
+// Shatter crystal into glowing shards & vibrant impact particles
 function shatterCrystal(c: Crystal): void {
   playDetonationSound();
-  spawnExplosion(c.x, c.y, '#38bdf8', 14);
-  ripples.push({ x: c.x, y: c.y, radius: 10, alpha: 1, color: '#38bdf8' });
+  spawnExplosion(c.x, c.y, c.color || '#38bdf8', 20);
+  ripples.push({ x: c.x, y: c.y, radius: 10, alpha: 1, color: c.color || '#38bdf8' });
+
+  // Floating reward number upon prism shatter
+  const shardVal = Math.max(1, Math.floor(computeClickPower(playerState)));
+  spawnFloatingText(c.x, c.y - 10, `✨ SHATTER! +${shardVal * 2}`, '#34d399');
 
   const shardCount = Math.max(2, Math.floor(c.maxHp * 1.5));
   for (let i = 0; i < shardCount; i++) {
     const angle = Math.random() * Math.PI * 2;
-    const speed = 2 + Math.random() * 4;
+    const speed = 2 + Math.random() * 5;
     shards.push({
       x: c.x,
       y: c.y,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
-      value: Math.max(1, Math.floor(computeClickPower(playerState) / 2)),
+      value: shardVal,
       life: 8.0,
+      color: c.color || '#facc15',
     });
   }
 }
@@ -262,7 +276,9 @@ function triggerPulseBurst(px: number, py: number): void {
       hitCount++;
       c.hp -= clickPower;
       c.flashTimer = 0.12;
-      laserTrail.push({ x1: px, y1: py, x2: c.x, y2: c.y, alpha: 1 });
+      
+      // Glowing refraction laser trail with vibrant prismatic color
+      laserTrail.push({ x1: px, y1: py, x2: c.x, y2: c.y, alpha: 1, color: c.color || '#38bdf8' });
       playLaserPulseSound(hitCount);
 
       if (c.hp <= 0) {
@@ -275,6 +291,13 @@ function triggerPulseBurst(px: number, py: number): void {
   if (hitCount > 0) {
     combo++;
     comboTimer = 2.5; // combo window
+
+    // Trigger crisp screen shake on high combo hits (combo >= 3)
+    if (combo >= 3) {
+      screenShakeTimer = Math.min(0.35, 0.15 + combo * 0.03);
+      screenShakeMagnitude = Math.min(12, 4 + combo * 1.2);
+    }
+
     const totalGain = Math.max(1, Math.round(hitCount * clickPower * comboMult));
     playerState.shards = Math.max(0, Math.floor(playerState.shards + totalGain));
     playerState.totalShardsEarned = Math.max(0, Math.floor(playerState.totalShardsEarned + totalGain));
@@ -297,6 +320,14 @@ function render(currentTime: number): void {
 
   const now = currentTime;
   const elapsed = Math.max(0, now - roundStart);
+
+  // Update screen shake
+  if (screenShakeTimer > 0) {
+    screenShakeTimer -= dt;
+    if (screenShakeTimer <= 0) {
+      screenShakeMagnitude = 0;
+    }
+  }
 
   if (gameMode === 'menu') {
     drawTitleScreen(ctx, width, height, playerState);
@@ -413,7 +444,7 @@ function render(currentTime: number): void {
         playerState.totalShardsEarned = Math.max(0, Math.floor(playerState.totalShardsEarned + s.value));
         roundShardsEarned = Math.max(0, Math.floor(roundShardsEarned + s.value));
         playShardCollectSound();
-        spawnFloatingText(s.x, s.y, `+${s.value}`, '#facc15');
+        spawnFloatingText(s.x, s.y, `+${s.value}`, s.color || '#facc15');
         shards.splice(i, 1);
       }
     }
@@ -422,6 +453,14 @@ function render(currentTime: number): void {
     }
 
     const comboMult = computeComboMultiplier(playerState, combo);
+
+    // Apply screen shake transform offset
+    ctx.save();
+    if (screenShakeMagnitude > 0) {
+      const shakeX = (Math.random() - 0.5) * screenShakeMagnitude;
+      const shakeY = (Math.random() - 0.5) * screenShakeMagnitude;
+      ctx.translate(shakeX, shakeY);
+    }
 
     renderGameScene(
       ctx,
@@ -442,6 +481,8 @@ function render(currentTime: number): void {
       elapsed,
       running
     );
+
+    ctx.restore();
   } else if (gameMode === 'round_summary') {
     drawUpgradeScreen(ctx, width, height, playerState, roundShardsEarned);
   }

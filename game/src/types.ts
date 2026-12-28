@@ -51,6 +51,7 @@ export interface Crystal {
   rotation: number;
   rotSpeed: number;
   flashTimer: number;
+  color?: string;
 }
 
 export interface Shard {
@@ -60,6 +61,7 @@ export interface Shard {
   vy: number;
   value: number;
   life: number;
+  color?: string;
 }
 
 export interface Ripple {
