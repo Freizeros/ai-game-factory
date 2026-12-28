@@ -5,13 +5,14 @@ import {
   computeClickPower,
   computeSpawnRate,
   computeRefractionRadius,
+  computeComboMultiplier,
   checkMilestones,
   prestigeReset,
   balance,
 } from './state';
-import { GameMode, PlayerState, Crystal, Ripple } from './types';
+import { GameMode, PlayerState, Crystal, Shard, Ripple } from './types';
 import { drawUpgradeScreen, drawTitleScreen, handleUItrasoundClick } from './ui';
-import { playLaserPulseSound, playDetonationSound, playPurchaseSound, playRoundEndSound } from './audio';
+import { playLaserPulseSound, playDetonationSound, playShardCollectSound, playPurchaseSound, playRoundEndSound } from './audio';
 import { spawnExplosion, spawnFloatingText, clearParticles } from './particles';
 import { renderGameScene } from './renderer';
 
@@ -31,11 +32,18 @@ let width = 0;
 let height = 0;
 let ripples: Ripple[] = [];
 let crystals: Crystal[] = [];
+let shards: Shard[] = [];
 let laserTrail: { x1: number; y1: number; x2: number; y2: number; alpha: number }[] = [];
 
 const playerState: PlayerState = loadPlayerState();
 let gameMode: GameMode = 'menu';
 let roundShardsEarned = 0;
+
+let cursorX = 0;
+let cursorY = 0;
+let isMouseDown = false;
+let combo = 0;
+let comboTimer = 0;
 
 // --- Canvas resize ------------------------------------------------------
 function resize(): void {
@@ -45,6 +53,10 @@ function resize(): void {
   canvas.width = Math.max(100, Math.floor(width * dpr));
   canvas.height = Math.max(100, Math.floor(height * dpr));
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (cursorX === 0 && cursorY === 0) {
+    cursorX = width / 2;
+    cursorY = height / 2;
+  }
 }
 
 window.addEventListener('resize', resize);
@@ -61,10 +73,13 @@ function startNewRound(): void {
   playerState.runsPlayed = Math.max(0, Math.floor(playerState.runsPlayed + 1));
   savePlayerState(playerState);
   crystals = [];
+  shards = [];
   ripples = [];
   laserTrail = [];
   clearParticles();
   roundShardsEarned = 0;
+  combo = 0;
+  comboTimer = 0;
   roundStart = performance.now();
   lastSpawn = performance.now();
   lastFrameTime = performance.now();
@@ -72,62 +87,107 @@ function startNewRound(): void {
   gameMode = 'playing';
 }
 
-// Spawn a crystal at a random edge with clamped bounds and safe margins
+// Spawn a large geometric prism crystal
 function spawnCrystal(): void {
-  const r = Math.max(10, Math.min(35, 12 + Math.random() * 8));
+  const r = Math.max(20, Math.min(36, 24 + Math.random() * 10));
   const side = Math.floor(Math.random() * 4);
-  let x = 0,
-    y = 0;
-  const topMargin = 60; // Keep away from top HUD banner
+  let x = 0, y = 0;
+  const topMargin = 70;
   switch (side) {
-    case 0: // top
+    case 0:
       x = Math.random() * width;
       y = topMargin - r;
       break;
-    case 1: // right
+    case 1:
       x = width + r;
-      y = topMargin + Math.random() * (height - topMargin);
+      y = topMargin + Math.random() * (height - topMargin - 50);
       break;
-    case 2: // bottom
+    case 2:
       x = Math.random() * width;
       y = height + r;
       break;
-    case 3: // left
+    case 3:
       x = -r;
-      y = topMargin + Math.random() * (height - topMargin);
+      y = topMargin + Math.random() * (height - topMargin - 50);
       break;
   }
-  const speed = 25 + Math.random() * 20;
+  const speed = 15 + Math.random() * 18;
   const targetX = Math.max(r, Math.min(width - r, width * (0.2 + Math.random() * 0.6)));
   const targetY = Math.max(topMargin + r, Math.min(height - r, height * (0.3 + Math.random() * 0.5)));
   const angle = Math.atan2(targetY - y, targetX - x);
-  const vx = Number.isFinite(Math.cos(angle) * speed) ? Math.cos(angle) * speed : 10;
-  const vy = Number.isFinite(Math.sin(angle) * speed) ? Math.sin(angle) * speed : 10;
-  crystals.push({ x, y, vx, vy, radius: r });
+  const vx = Number.isFinite(Math.cos(angle) * speed) ? Math.cos(angle) * speed : 5;
+  const vy = Number.isFinite(Math.sin(angle) * speed) ? Math.sin(angle) * speed : 5;
+  const hp = Math.floor(3 + Math.random() * 4);
+
+  crystals.push({
+    x,
+    y,
+    vx,
+    vy,
+    radius: r,
+    maxHp: hp,
+    hp,
+    sides: Math.floor(3 + Math.random() * 4), // triangle to hexagon
+    rotation: Math.random() * Math.PI * 2,
+    rotSpeed: (Math.random() - 0.5) * 1.5,
+    flashTimer: 0,
+  });
 }
 
-// Find nearest crystal within radius with validation
-function findNearestCrystal(px: number, py: number, maxDist: number): Crystal | null {
-  let nearest: Crystal | null = null;
-  let bestDist = Infinity;
-  for (const c of crystals) {
-    if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
-    const dx = c.x - px;
-    const dy = c.y - py;
-    const dist = Math.hypot(dx, dy);
-    if (Number.isFinite(dist) && dist < bestDist && dist <= maxDist) {
-      bestDist = dist;
-      nearest = c;
+// Shatter crystal into glowing shards
+function shatterCrystal(c: Crystal): void {
+  playDetonationSound();
+  spawnExplosion(c.x, c.y, '#38bdf8', 14);
+  ripples.push({ x: c.x, y: c.y, radius: 10, alpha: 1, color: '#38bdf8' });
+
+  const shardCount = Math.max(2, Math.floor(c.maxHp * 1.5));
+  for (let i = 0; i < shardCount; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 2 + Math.random() * 4;
+    shards.push({
+      x: c.x,
+      y: c.y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      value: Math.max(1, Math.floor(computeClickPower(playerState) / 2)),
+      life: 8.0,
+    });
+  }
+}
+
+// Check quick upgrades button click in HUD
+function checkTopHudClick(clientX: number, clientY: number): boolean {
+  const btnW = width < 520 ? 76 : 88;
+  const btnH = 28;
+  const btnX = width - btnW - 12;
+  const btnY = 12;
+
+  if (clientX >= btnX && clientX <= btnX + btnW && clientY >= btnY && clientY <= btnY + btnH) {
+    if (gameMode === 'playing') {
+      running = false;
+      playRoundEndSound();
+      gameMode = 'round_summary';
+      savePlayerState(playerState);
+      return true;
     }
   }
-  return nearest;
+  return false;
 }
 
-// Handle pointer down: create laser pulse chain or UI interaction
+// Pointer events handling
+canvas.addEventListener('pointermove', (e: PointerEvent) => {
+  const rect = canvas.getBoundingClientRect();
+  cursorX = e.clientX - rect.left;
+  cursorY = e.clientY - rect.top;
+});
+
 canvas.addEventListener('pointerdown', (e: PointerEvent) => {
   const rect = canvas.getBoundingClientRect();
   const clientX = e.clientX - rect.left;
   const clientY = e.clientY - rect.top;
+  cursorX = clientX;
+  cursorY = clientY;
+  isMouseDown = true;
 
   if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
 
@@ -169,63 +229,71 @@ canvas.addEventListener('pointerdown', (e: PointerEvent) => {
     return;
   }
 
-  if (!running || gameMode !== 'playing') return;
-  const clickPower = Math.max(1, Math.floor(computeClickPower(playerState)));
-  const radius = Math.max(10, Math.min(1000, computeRefractionRadius(playerState)));
-  const chain: Crystal[] = [];
-  let currentX = clientX;
-  let currentY = clientY;
-  
-  let safetyLoop = 0;
-  while (safetyLoop < 50) {
-    safetyLoop++;
-    const target = findNearestCrystal(currentX, currentY, radius);
-    if (!target) break;
-    if (chain.includes(target)) break;
-    chain.push(target);
-    currentX = target.x;
-    currentY = target.y;
+  if (gameMode === 'playing') {
+    if (checkTopHudClick(clientX, clientY)) return;
+    if (!running) return;
+
+    // Pulse Wave / Beam burst from cursor
+    triggerPulseBurst(clientX, clientY);
   }
-  if (chain.length === 0) return;
-
-  let totalShardGain = 0;
-  let prevX = clientX;
-  let prevY = clientY;
-
-  chain.forEach((c, idx) => {
-    const gain = clickPower;
-    totalShardGain += gain;
-    ripples.push({ x: c.x, y: c.y, radius: 10, alpha: 1 });
-    spawnExplosion(c.x, c.y, '#38bdf8', 10);
-    spawnFloatingText(c.x, c.y - 16, `+${gain}`, '#facc15');
-    laserTrail.push({ x1: prevX, y1: prevY, x2: c.x, y2: c.y, alpha: 1 });
-
-    playLaserPulseSound(idx);
-
-    const index = crystals.indexOf(c);
-    if (index >= 0) crystals.splice(index, 1);
-    prevX = c.x;
-    prevY = c.y;
-  });
-
-  playDetonationSound();
-
-  playerState.shards = Math.max(0, Math.floor(playerState.shards + totalShardGain));
-  playerState.totalShardsEarned = Math.max(0, Math.floor(playerState.totalShardsEarned + totalShardGain));
-  roundShardsEarned = Math.max(0, Math.floor(roundShardsEarned + totalShardGain));
-  if (playerState.shards > playerState.highScore) {
-    playerState.highScore = playerState.shards;
-  }
-  checkMilestones(playerState);
-  savePlayerState(playerState);
 });
+
+canvas.addEventListener('pointerup', () => {
+  isMouseDown = false;
+});
+
+canvas.addEventListener('pointercancel', () => {
+  isMouseDown = false;
+});
+
+function triggerPulseBurst(px: number, py: number): void {
+  const auraRadius = computeRefractionRadius(playerState);
+  const clickPower = Math.max(1, Math.floor(computeClickPower(playerState)));
+  const comboMult = computeComboMultiplier(playerState, combo);
+
+  ripples.push({ x: px, y: py, radius: 10, alpha: 1, color: '#facc15' });
+
+  let hitCount = 0;
+  for (let i = crystals.length - 1; i >= 0; i--) {
+    const c = crystals[i];
+    if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
+    const dist = Math.hypot(c.x - px, c.y - py);
+    if (dist <= auraRadius + c.radius) {
+      hitCount++;
+      c.hp -= clickPower;
+      c.flashTimer = 0.12;
+      laserTrail.push({ x1: px, y1: py, x2: c.x, y2: c.y, alpha: 1 });
+      playLaserPulseSound(hitCount);
+
+      if (c.hp <= 0) {
+        shatterCrystal(c);
+        crystals.splice(i, 1);
+      }
+    }
+  }
+
+  if (hitCount > 0) {
+    combo++;
+    comboTimer = 2.5; // combo window
+    const totalGain = Math.max(1, Math.round(hitCount * clickPower * comboMult));
+    playerState.shards = Math.max(0, Math.floor(playerState.shards + totalGain));
+    playerState.totalShardsEarned = Math.max(0, Math.floor(playerState.totalShardsEarned + totalGain));
+    roundShardsEarned = Math.max(0, Math.floor(roundShardsEarned + totalGain));
+    if (playerState.shards > playerState.highScore) {
+      playerState.highScore = playerState.shards;
+    }
+    checkMilestones(playerState);
+    savePlayerState(playerState);
+
+    spawnFloatingText(px, py - 20, `+${totalGain} (x${comboMult.toFixed(1)})`, '#facc15');
+  }
+}
 
 // --- Main loop ---------------------------------------------------------
 function render(currentTime: number): void {
   const rawDt = (currentTime - lastFrameTime) / 1000;
   lastFrameTime = currentTime;
-  const dt = Math.max(0, Math.min(0.1, Number.isFinite(rawDt) ? rawDt : 0.016));
-  void dt;
+  const dt = Math.max(0, Math.min(0.05, Number.isFinite(rawDt) ? rawDt : 0.016));
 
   const now = currentTime;
   const elapsed = Math.max(0, now - roundStart);
@@ -236,9 +304,11 @@ function render(currentTime: number): void {
     if (running && elapsed >= roundDurationMs) {
       running = false;
       playRoundEndSound();
+      // Slow-motion shockwave shattering remaining active crystals
       for (const c of crystals) {
-        c.radius = Math.max(2, c.radius * 0.5);
+        shatterCrystal(c);
       }
+      crystals = [];
       setTimeout(() => {
         gameMode = 'round_summary';
         savePlayerState(playerState);
@@ -246,7 +316,39 @@ function render(currentTime: number): void {
     }
 
     if (running) {
-      const spawnRate = Math.max(0.1, computeSpawnRate(playerState));
+      // Combo decay
+      if (combo > 0) {
+        comboTimer -= dt;
+        if (comboTimer <= 0) {
+          combo = 0;
+        }
+      }
+
+      // Continuous aura passive damage on mouse/touch move
+      const auraRadius = computeRefractionRadius(playerState);
+      if (isMouseDown || cursorX > 0) {
+        for (const c of crystals) {
+          if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
+          const dist = Math.hypot(c.x - cursorX, c.y - cursorY);
+          if (dist <= auraRadius) {
+            c.hp -= dt * 2.5; // continuous aura burn
+            c.flashTimer = 0.05;
+            if (c.hp <= 0) {
+              shatterCrystal(c);
+              const index = crystals.indexOf(c);
+              if (index >= 0) crystals.splice(index, 1);
+              const gain = Math.max(1, Math.floor(computeClickPower(playerState)));
+              playerState.shards += gain;
+              playerState.totalShardsEarned += gain;
+              roundShardsEarned += gain;
+              savePlayerState(playerState);
+            }
+          }
+        }
+      }
+
+      // Spawn crystals
+      const spawnRate = Math.max(0.1, Math.min(6, computeSpawnRate(playerState)));
       const interval = 1000 / spawnRate;
       let spawnSafety = 0;
       while (now - lastSpawn >= interval && spawnSafety < 10) {
@@ -259,10 +361,17 @@ function render(currentTime: number): void {
       }
     }
 
+    // Update crystals physics
     for (const c of crystals) {
       if (Number.isFinite(c.vx) && Number.isFinite(c.vy)) {
-        c.x += c.vx;
-        c.y += c.vy;
+        c.x += c.vx * dt * 60;
+        c.y += c.vy * dt * 60;
+        c.rotation += c.rotSpeed * dt;
+
+        // Gentle bounce inside bounds
+        const margin = 40;
+        if (c.x < margin || c.x > width - margin) c.vx *= -1;
+        if (c.y < 80 || c.y > height - margin) c.vy *= -1;
       }
     }
 
@@ -271,19 +380,63 @@ function render(currentTime: number): void {
         c &&
         Number.isFinite(c.x) &&
         Number.isFinite(c.y) &&
-        c.x > -120 &&
-        c.x < width + 120 &&
-        c.y > -120 &&
-        c.y < height + 120
+        c.x > -150 &&
+        c.x < width + 150 &&
+        c.y > -150 &&
+        c.y < height + 150
     );
+
+    // Update and magnet-fly shards to cursor/HUD counter
+    for (let i = shards.length - 1; i >= 0; i--) {
+      const s = shards[i];
+      if (!s || !Number.isFinite(s.x) || !Number.isFinite(s.y)) {
+        shards.splice(i, 1);
+        continue;
+      }
+      s.life -= dt;
+      const dx = cursorX - s.x;
+      const dy = cursorY - s.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist < 180) {
+        // magnetic pull
+        const pullSpeed = 12 + (180 - dist) * 0.1;
+        s.vx = (dx / (dist || 1)) * pullSpeed;
+        s.vy = (dy / (dist || 1)) * pullSpeed;
+      }
+
+      s.x += s.vx;
+      s.y += s.vy;
+
+      if (dist < 24 || s.life <= 0) {
+        playerState.shards = Math.max(0, Math.floor(playerState.shards + s.value));
+        playerState.totalShardsEarned = Math.max(0, Math.floor(playerState.totalShardsEarned + s.value));
+        roundShardsEarned = Math.max(0, Math.floor(roundShardsEarned + s.value));
+        playShardCollectSound();
+        spawnFloatingText(s.x, s.y, `+${s.value}`, '#facc15');
+        shards.splice(i, 1);
+      }
+    }
+    if (shards.length > 60) {
+      shards = shards.slice(shards.length - 60);
+    }
+
+    const comboMult = computeComboMultiplier(playerState, combo);
 
     renderGameScene(
       ctx,
       width,
       height,
       crystals,
+      shards,
       ripples,
       laserTrail,
+      cursorX,
+      cursorY,
+      computeRefractionRadius(playerState),
+      isMouseDown,
+      combo,
+      comboMult,
       playerState,
       roundDurationMs,
       elapsed,

@@ -45,6 +45,21 @@ export interface Crystal {
   vx: number;
   vy: number;
   radius: number;
+  maxHp: number;
+  hp: number;
+  sides: number;
+  rotation: number;
+  rotSpeed: number;
+  flashTimer: number;
+}
+
+export interface Shard {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  value: number;
+  life: number;
 }
 
 export interface Ripple {
@@ -52,4 +67,5 @@ export interface Ripple {
   y: number;
   radius: number;
   alpha: number;
+  color: string;
 }

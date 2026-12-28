@@ -1,10 +1,9 @@
 // game/src/renderer.ts
-import { Crystal, Ripple } from './types';
+import { Crystal, Shard, Ripple } from './types';
 import { drawParticles, updateParticles } from './particles';
 import { balance } from './state';
 import { PlayerState } from './types';
 
-// Ambient dust particles for playing field background
 interface DustParticle {
   x: number;
   y: number;
@@ -18,14 +17,14 @@ let dustParticles: DustParticle[] = [];
 
 function initDust(width: number, height: number): void {
   if (dustParticles.length === 0) {
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 35; i++) {
       dustParticles.push({
         x: Math.random() * width,
         y: Math.random() * height,
-        vx: (Math.random() - 0.5) * 0.3,
-        vy: (Math.random() - 0.5) * 0.3,
+        vx: (Math.random() - 0.5) * 0.2,
+        vy: (Math.random() - 0.5) * 0.2,
         radius: 1 + Math.random() * 2,
-        alpha: 0.15 + Math.random() * 0.35,
+        alpha: 0.15 + Math.random() * 0.3,
       });
     }
   }
@@ -36,26 +35,32 @@ export function renderGameScene(
   width: number,
   height: number,
   crystals: Crystal[],
+  shards: Shard[],
   ripples: Ripple[],
   laserTrail: { x1: number; y1: number; x2: number; y2: number; alpha: number }[],
+  cursorX: number,
+  cursorY: number,
+  auraRadius: number,
+  isMouseDown: boolean,
+  combo: number,
+  comboMult: number,
   playerState: PlayerState,
   roundDurationMs: number,
   elapsed: number,
   running: boolean
 ): void {
-  // Update and draw particles
   updateParticles();
   initDust(width, height);
 
-  // Background deep space fill
+  // Background fill
   ctx.fillStyle = '#070a14';
   ctx.fillRect(0, 0, width, height);
 
-  // Draw ambient background grid & nebula vectors
+  // Ambient grid
   ctx.save();
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.04)';
   ctx.lineWidth = 1;
-  const gridSize = Math.max(40, Math.floor(Math.min(width, height) / 10));
+  const gridSize = Math.max(50, Math.floor(Math.min(width, height) / 10));
   for (let x = 0; x < width; x += gridSize) {
     ctx.beginPath();
     ctx.moveTo(x, 0);
@@ -69,7 +74,7 @@ export function renderGameScene(
     ctx.stroke();
   }
 
-  // Draw glowing ambient dust particles
+  // Ambient dust
   for (const dp of dustParticles) {
     dp.x += dp.vx;
     dp.y += dp.vy;
@@ -85,14 +90,45 @@ export function renderGameScene(
   }
   ctx.restore();
 
-  // Draw laser trails with sanitization
+  // Draw Cursor Harvester Aura
+  if (Number.isFinite(cursorX) && Number.isFinite(cursorY)) {
+    ctx.save();
+    const auraGradient = ctx.createRadialGradient(cursorX, cursorY, auraRadius * 0.2, cursorX, cursorY, auraRadius);
+    auraGradient.addColorStop(0, 'rgba(56, 189, 248, 0.12)');
+    auraGradient.addColorStop(0.8, 'rgba(56, 189, 248, 0.04)');
+    auraGradient.addColorStop(1, 'rgba(56, 189, 248, 0)');
+
+    ctx.fillStyle = auraGradient;
+    ctx.beginPath();
+    ctx.arc(cursorX, cursorY, auraRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = isMouseDown ? 'rgba(56, 189, 248, 0.8)' : 'rgba(56, 189, 248, 0.35)';
+    ctx.lineWidth = isMouseDown ? 3 : 1.5;
+    ctx.beginPath();
+    ctx.arc(cursorX, cursorY, auraRadius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Small glowing crosshair center
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cursorX - 6, cursorY);
+    ctx.lineTo(cursorX + 6, cursorY);
+    ctx.moveTo(cursorX, cursorY - 6);
+    ctx.lineTo(cursorX, cursorY + 6);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Draw laser trails
   for (let i = laserTrail.length - 1; i >= 0; i--) {
     const t = laserTrail[i];
     if (!t) {
       laserTrail.splice(i, 1);
       continue;
     }
-    t.alpha -= 0.05;
+    t.alpha -= 0.08;
     if (t.alpha <= 0 || !Number.isFinite(t.alpha)) {
       laserTrail.splice(i, 1);
       continue;
@@ -100,27 +136,75 @@ export function renderGameScene(
     ctx.save();
     const safeAlpha = Math.max(0, Math.min(1, t.alpha));
     ctx.strokeStyle = `rgba(56, 189, 248, ${safeAlpha.toFixed(2)})`;
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.moveTo(t.x1, t.y1);
     ctx.lineTo(t.x2, t.y2);
     ctx.stroke();
     ctx.restore();
   }
-  if (laserTrail.length > 50) {
-    laserTrail = laserTrail.slice(laserTrail.length - 50);
+  if (laserTrail.length > 40) {
+    laserTrail = laserTrail.slice(laserTrail.length - 40);
   }
 
-  // Draw crystals (clamped strictly within playable area bounds)
+  // Draw Crystals (Large geometric polygons with HP bars)
   for (const c of crystals) {
     if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
     ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.rotate(c.rotation);
+
     ctx.beginPath();
-    ctx.arc(c.x, c.y, Math.max(2, c.radius), 0, Math.PI * 2);
-    ctx.fillStyle = '#38bdf8';
+    const sides = Math.max(3, Math.min(8, Math.floor(c.sides)));
+    for (let s = 0; s < sides; s++) {
+      const angle = (s / sides) * Math.PI * 2;
+      const px = Math.cos(angle) * c.radius;
+      const py = Math.sin(angle) * c.radius;
+      if (s === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+
+    if (c.flashTimer > 0) {
+      ctx.fillStyle = '#ffffff';
+      c.flashTimer -= 0.016;
+    } else {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    }
     ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#e0f2fe';
+
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = c.flashTimer > 0 ? '#ffffff' : '#38bdf8';
+    ctx.stroke();
+    ctx.restore();
+
+    // HP Ring / Bar above crystal
+    if (c.hp < c.maxHp) {
+      ctx.save();
+      const barW = c.radius * 1.6;
+      const barH = 4;
+      const barX = c.x - barW / 2;
+      const barY = c.y - c.radius - 10;
+      const hpPct = Math.max(0, Math.min(1, c.hp / c.maxHp));
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
+      ctx.fillRect(barX, barY, barW, barH);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(barX, barY, barW * hpPct, barH);
+      ctx.restore();
+    }
+  }
+
+  // Draw Shards (Magnetic loot)
+  for (const s of shards) {
+    if (!s || !Number.isFinite(s.x) || !Number.isFinite(s.y)) continue;
+    ctx.save();
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1;
     ctx.stroke();
     ctx.restore();
   }
@@ -132,8 +216,8 @@ export function renderGameScene(
       ripples.splice(i, 1);
       continue;
     }
-    rp.radius += 5;
-    rp.alpha -= 0.04;
+    rp.radius += 4;
+    rp.alpha -= 0.05;
     if (rp.alpha <= 0 || !Number.isFinite(rp.alpha)) {
       ripples.splice(i, 1);
       continue;
@@ -141,23 +225,22 @@ export function renderGameScene(
     ctx.save();
     ctx.beginPath();
     ctx.arc(rp.x, rp.y, Math.max(1, rp.radius), 0, Math.PI * 2);
-    const safeAlpha = Math.max
-(0, Math.min(1, rp.alpha));
-    ctx.strokeStyle = `rgba(56, 189, 248, ${safeAlpha.toFixed(2)})`;
+    const safeAlpha = Math.max(0, Math.min(1, rp.alpha));
+    ctx.strokeStyle = rp.color || `rgba(56, 189, 248, ${safeAlpha.toFixed(2)})`;
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.restore();
   }
-  if (ripples.length > 50) {
-    ripples = ripples.slice(ripples.length - 50);
+  if (ripples.length > 40) {
+    ripples = ripples.slice(ripples.length - 40);
   }
 
   // Draw particle bursts & floating texts
   drawParticles(ctx);
 
-  // Safe top HUD banner (strictly constrained to y <= 56, never overlapping central game objects)
+  // Safe top HUD banner (strictly bounded to y <= 56, never overlapping central game objects)
   const isNarrow = width < 520;
-  const topBarY = Math.min(36, height * 0.05);
+  const topBarY = Math.min(32, height * 0.04);
   const maxWidth = Math.max(80, width - 24);
 
   ctx.textAlign = 'center';
@@ -170,15 +253,45 @@ export function renderGameScene(
   ctx.font = `700 ${isNarrow ? 18 : 22}px system-ui, sans-serif`;
   ctx.fillText(`${safeShards} ${balance.currencyName}`, width / 2, topBarY, maxWidth);
 
-  // Timer label right below currency inside safe top margin
+  // Timer & Combo info below currency inside top safe margin
   if (running) {
     const remaining = Math.max(0, roundDurationMs - elapsed) / 1000;
     ctx.fillStyle = '#facc15';
-    ctx.font = `600 ${isNarrow ? 13 : 15}px system-ui, sans-serif`;
-    ctx.fillText(`Round Timer: ${remaining.toFixed(1)}s`, width / 2, topBarY + 26, maxWidth);
+    ctx.font = `600 ${isNarrow ? 12 : 14}px system-ui, sans-serif`;
+    let subText = `TIME: ${remaining.toFixed(1)}s`;
+    if (combo > 1) {
+      subText += ` | COMBO x${comboMult.toFixed(1)}`;
+    }
+    ctx.fillText(subText, width / 2, topBarY + 24, maxWidth);
   } else {
     ctx.fillStyle = '#f87171';
-    ctx.font = `600 ${isNarrow ? 13 : 15}px system-ui, sans-serif`;
-    ctx.fillText('Round Over (Shockwave)', width / 2, topBarY + 26, maxWidth);
+    ctx.font = `600 ${isNarrow ? 12 : 14}px system-ui, sans-serif`;
+    ctx.fillText('ROUND COMPLETE - HARVESTING SHOCKWAVE', width / 2, topBarY + 24, maxWidth);
   }
+
+  // Top-Right Upgrades / End Round Quick Button
+  const btnW = isNarrow ? 76 : 88;
+  const btnH = 28;
+  const btnX = width - btnW - 12;
+  const btnY = 12;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.9)';
+  ctx.beginPath();
+  if (ctx.roundRect) {
+    ctx.roundRect(btnX, btnY, btnW, btnH, 6);
+  } else {
+    ctx.rect(btnX, btnY, btnW, btnH);
+  }
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#38bdf8';
+  ctx.stroke();
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = `700 ${isNarrow ? 11 : 12}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('UPGRADES', btnX + btnW / 2, btnY + btnH / 2, btnW);
+  ctx.restore();
 }
