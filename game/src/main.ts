@@ -6,10 +6,11 @@ import {
   computeSpawnRate,
   computeRefractionRadius,
   checkMilestones,
+  prestigeReset,
   balance,
 } from './state';
 import { GameMode, PlayerState, Crystal, Ripple } from './types';
-import { drawUpgradeScreen, handleUItrasoundClick } from './ui';
+import { drawUpgradeScreen, drawTitleScreen, handleUItrasoundClick } from './ui';
 import { playLaserPulseSound, playDetonationSound, playPurchaseSound, playRoundEndSound } from './audio';
 import { spawnExplosion, spawnFloatingText, clearParticles } from './particles';
 import { renderGameScene } from './renderer';
@@ -33,7 +34,7 @@ let crystals: Crystal[] = [];
 let laserTrail: { x1: number; y1: number; x2: number; y2: number; alpha: number }[] = [];
 
 const playerState: PlayerState = loadPlayerState();
-let gameMode: GameMode = 'playing';
+let gameMode: GameMode = 'menu';
 let roundShardsEarned = 0;
 
 // --- Canvas resize ------------------------------------------------------
@@ -120,6 +121,22 @@ canvas.addEventListener('pointerdown', (e: PointerEvent) => {
   const clientX = e.clientX - rect.left;
   const clientY = e.clientY - rect.top;
 
+  if (gameMode === 'menu') {
+    handleUItrasoundClick(
+      clientX,
+      clientY,
+      playerState,
+      () => {},
+      () => {},
+      () => {
+        playPurchaseSound();
+        startNewRound();
+      },
+      () => {}
+    );
+    return;
+  }
+
   if (gameMode === 'round_summary') {
     handleUItrasoundClick(
       clientX,
@@ -129,7 +146,14 @@ canvas.addEventListener('pointerdown', (e: PointerEvent) => {
         playPurchaseSound();
       },
       () => {
+        playPurchaseSound();
         startNewRound();
+      },
+      () => {},
+      () => {
+        playPurchaseSound();
+        prestigeReset(playerState);
+        gameMode = 'menu';
       }
     );
     return;
@@ -187,7 +211,9 @@ function render(): void {
   const now = performance.now();
   const elapsed = now - roundStart;
 
-  if (gameMode === 'playing') {
+  if (gameMode === 'menu') {
+    drawTitleScreen(ctx, width, height, playerState);
+  } else if (gameMode === 'playing') {
     if (running && elapsed >= roundDurationMs) {
       running = false;
       playRoundEndSound();

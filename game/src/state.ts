@@ -99,7 +99,8 @@ export function computeClickPower(state: PlayerState): number {
     const mult = 1 + fluxLvl * fluxCfg.effectValue;
     base *= mult;
   }
-  return Math.max(1, Math.round(base));
+  const prestigeBonus = 1 + state.prestigeCount * 0.5;
+  return Math.max(1, Math.round(base * prestigeBonus));
 }
 
 export function computeSpawnRate(state: PlayerState): number {
@@ -140,4 +141,11 @@ export function checkMilestones(state: PlayerState): string[] {
     savePlayerState(state);
   }
   return newlyUnlocked;
+}
+
+export function prestigeReset(state: PlayerState): void {
+  state.prestigeCount += 1;
+  state.shards = 0;
+  state.upgrades = {};
+  savePlayerState(state);
 }
