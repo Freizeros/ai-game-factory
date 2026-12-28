@@ -72,29 +72,27 @@ export function renderGameScene(
   // Draw particle bursts & floating texts
   drawParticles(ctx);
 
-  // HUD
-  const cx = width / 2;
-  const cy = height / 2;
-  const r = Math.min(width, height) * 0.16;
+  // Safe top HUD banner (y <= 56)
+  const isNarrow = width < 520;
+  const topBarY = Math.min(42, height * 0.06);
 
   ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#e2e8f0';
-  ctx.font = `700 ${Math.max(18, Math.floor(Math.min(width, height) * 0.045))}px system-ui, sans-serif`;
-  ctx.fillText('PRISM SURGE', cx, cy - r - 48, width - 24);
+  ctx.textBaseline = 'top';
 
+  // Currency label top center
   ctx.fillStyle = '#38bdf8';
-  ctx.font = `700 ${Math.max(28, Math.floor(r * 0.55))}px system-ui, sans-serif`;
-  ctx.fillText(`${playerState.shards} ${balance.currencyName}`, cx, cy, width - 24);
+  ctx.font = `700 ${isNarrow ? 20 : 24}px system-ui, sans-serif`;
+  ctx.fillText(`${playerState.shards} ${balance.currencyName}`, width / 2, topBarY, width - 24);
 
+  // Timer label right below currency
   if (running) {
     const remaining = Math.max(0, roundDurationMs - elapsed) / 1000;
     ctx.fillStyle = '#facc15';
-    ctx.font = `600 ${Math.max(20, Math.floor(r * 0.35))}px system-ui, sans-serif`;
-    ctx.fillText(`Round: ${remaining.toFixed(1)}s`, cx, cy + r + 50, width - 24);
+    ctx.font = `600 ${isNarrow ? 14 : 16}px system-ui, sans-serif`;
+    ctx.fillText(`Round Timer: ${remaining.toFixed(1)}s`, width / 2, topBarY + 30, width - 24);
   } else {
     ctx.fillStyle = '#f87171';
-    ctx.font = `600 ${Math.max(20, Math.floor(r * 0.35))}px system-ui, sans-serif`;
-    ctx.fillText('Round Over', cx, cy + r + 50, width - 24);
+    ctx.font = `600 ${isNarrow ? 14 : 16}px system-ui, sans-serif`;
+    ctx.fillText('Round Over (Shockwave)', width / 2, topBarY + 30, width - 24);
   }
 }

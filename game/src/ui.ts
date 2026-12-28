@@ -11,21 +11,51 @@ interface ButtonBounds {
 
 let upgradeButtons: ButtonBounds[] = [];
 let nextRoundButton: { x: number; y: number; w: number; h: number } | null = null;
+let titleButton: { x: number; y: number; w: number; h: number } | null = null;
+let prestigeButton: { x: number; y: number; w: number; h: number } | null = null;
 
 export function registerUpgradeButton(id: string, x: number, y: number, w: number, h: number): void {
   upgradeButtons.push({ id, x, y, w, h });
 }
 
-export function clearUpgradeButtons(): void {
+export function clearUIButtons(): void {
   upgradeButtons = [];
   nextRoundButton = null;
+  titleButton = null;
+  prestigeButton = null;
 }
 
 export function setNextRoundButton(x: number, y: number, w: number, h: number): void {
   nextRoundButton = { x, y, w, h };
 }
 
-export function handleUItrasoundClick(x: number, y: number, state: PlayerState, onBuy: () => void, onStartNextRound: () => void): boolean {
+export function setTitleButton(x: number, y: number, w: number, h: number): void {
+  titleButton = { x, y, w, h };
+}
+
+export function setPrestigeButton(x: number, y: number, w: number, h: number): void {
+  prestigeButton = { x, y, w, h };
+}
+
+export function handleUItrasoundClick(
+  x: number,
+  y: number,
+  state: PlayerState,
+  onBuy: () => void,
+  onStartNextRound: () => void,
+  onStartGame: () => void,
+  onPrestige: () => void
+): boolean {
+  if (titleButton && x >= titleButton.x && x <= titleButton.x + titleButton.w && y >= titleButton.y && y <= titleButton.y + titleButton.h) {
+    onStartGame();
+    return true;
+  }
+
+  if (prestigeButton && x >= prestigeButton.x && x <= prestigeButton.x + prestigeButton.w && y >= prestigeButton.y && y <= prestigeButton.y + prestigeButton.h) {
+    onPrestige();
+    return true;
+  }
+
   if (nextRoundButton && x >= nextRoundButton.x && x <= nextRoundButton.x + nextRoundButton.w && y >= nextRoundButton.y && y <= nextRoundButton.y + nextRoundButton.h) {
     onStartNextRound();
     return true;
@@ -44,6 +74,81 @@ export function handleUItrasoundClick(x: number, y: number, state: PlayerState, 
   return false;
 }
 
+export function drawTitleScreen(ctx: CanvasRenderingContext2D, width: number, height: number, state: PlayerState): void {
+  clearUIButtons();
+
+  ctx.fillStyle = '#070a14';
+  ctx.fillRect(0, 0, width, height);
+
+  const cx = width / 2;
+  const isNarrow = width < 520;
+  const maxPanelWidth = 440;
+  const panelWidth = Math.min(width - 24, maxPanelWidth);
+  const panelX = (width - panelWidth) / 2;
+
+  let currentY = isNarrow ? 60 : 80;
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = `700 ${isNarrow ? 32 : 42}px system-ui, sans-serif`;
+  ctx.fillText('PRISM SURGE', cx, currentY, panelWidth);
+  currentY += isNarrow ? 40 : 52;
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `500 ${isNarrow ? 14 : 16}px system-ui, sans-serif`;
+  ctx.fillText('Refract high-speed light beams & trigger cascade detonations', cx, currentY, panelWidth);
+  currentY += isNarrow ? 50 : 70;
+
+  // Stats Card
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  if (ctx.roundRect) {
+    ctx.roundRect(panelX, currentY, panelWidth, 110, 10);
+  } else {
+    ctx.rect(panelX, currentY, panelWidth, 110);
+  }
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#1e293b';
+  ctx.stroke();
+
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = `700 ${isNarrow ? 15 : 16}px system-ui, sans-serif`;
+  ctx.fillText('CAREER RECORD', cx, currentY + 16, panelWidth);
+
+  ctx.fillStyle = '#facc15';
+  ctx.font = `600 ${isNarrow ? 14 : 15}px system-ui, sans-serif`;
+  ctx.fillText(`Best Shards: ${state.highScore}`, cx, currentY + 45, panelWidth);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `400 ${isNarrow ? 13 : 14}px system-ui, sans-serif`;
+  ctx.fillText(`Runs Played: ${state.runsPlayed} | Prestige Level: ${state.prestigeCount}`, cx, currentY + 74, panelWidth);
+
+  currentY += 140;
+
+  // Start Button
+  const btnW = panelWidth;
+  const btnH = isNarrow ? 52 : 56;
+  setTitleButton(panelX, currentY, btnW, btnH);
+
+  ctx.fillStyle = '#22c55e';
+  ctx.beginPath();
+  if (ctx.roundRect) {
+    ctx.roundRect(panelX, currentY, btnW, btnH, 10);
+  } else {
+    ctx.rect(panelX, currentY, btnW, btnH);
+  }
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 ${isNarrow ? 18 : 20}px system-ui, sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.fillText('START 40s ROUND', panelX + btnW / 2, currentY + btnH / 2, btnW);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+}
+
 export function drawUpgradeScreen(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -51,9 +156,8 @@ export function drawUpgradeScreen(
   state: PlayerState,
   roundShardsEarned: number
 ): void {
-  clearUpgradeButtons();
+  clearUIButtons();
 
-  // Background
   ctx.fillStyle = '#070a14';
   ctx.fillRect(0, 0, width, height);
 
@@ -62,35 +166,59 @@ export function drawUpgradeScreen(
   const panelWidth = Math.min(width - 24, maxPanelWidth);
   const panelX = (width - panelWidth) / 2;
 
-  // Header / Summary
-  let currentY = isNarrow ? 20 : 30;
+  let currentY = isNarrow ? 16 : 24;
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   ctx.fillStyle = '#38bdf8';
-  ctx.font = `700 ${isNarrow ? 22 : 26}px system-ui, sans-serif`;
-  ctx.fillText('PRISM SURGE - ROUND SUMMARY', width / 2, currentY, panelWidth);
-  currentY += isNarrow ? 32 : 38;
+  ctx.font = `700 ${isNarrow ? 20 : 24}px system-ui, sans-serif`;
+  ctx.fillText('ROUND PERFORMANCE SUMMARY', width / 2, currentY, panelWidth);
+  currentY += isNarrow ? 28 : 34;
 
   ctx.fillStyle = '#facc15';
-  ctx.font = `600 ${isNarrow ? 18 : 20}px system-ui, sans-serif`;
+  ctx.font = `600 ${isNarrow ? 16 : 18}px system-ui, sans-serif`;
   ctx.fillText(`Harvested: +${roundShardsEarned} ${balance.currencyName}`, width / 2, currentY, panelWidth);
-  currentY += 26;
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = `500 ${isNarrow ? 13 : 14}px system-ui, sans-serif`;
-  ctx.fillText(`Total Shards: ${state.shards} | Runs: ${state.runsPlayed}`, width / 2, currentY, panelWidth);
-  currentY += isNarrow ? 32 : 40;
-
-  // Upgrades List / Scrollable Area estimation
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#e2e8f0';
-  ctx.font = `700 ${isNarrow ? 15 : 16}px system-ui, sans-serif`;
-  ctx.fillText('UPGRADE TREE', panelX, currentY, panelWidth);
   currentY += 24;
 
-  const cardHeight = isNarrow ? 56 : 60;
-  const cardSpacing = 8;
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `500 ${isNarrow ? 12 : 13}px system-ui, sans-serif`;
+  ctx.fillText(`Total Shards: ${state.shards} | Runs: ${state.runsPlayed}`, width / 2, currentY, panelWidth);
+  currentY += isNarrow ? 26 : 34;
+
+  // Prestige Button Check if eligible (>= 15000 shards or milestones)
+  const canPrestige = state.totalShardsEarned >= balance.targetWinCurrency;
+  if (canPrestige) {
+    const pW = panelWidth;
+    const pH = isNarrow ? 38 : 42;
+    setPrestigeButton(panelX, currentY, pW, pH);
+
+    ctx.fillStyle = '#a855f7';
+    ctx.beginPath();
+    if (ctx.roundRect) {
+      ctx.roundRect(panelX, currentY, pW, pH, 6);
+    } else {
+      ctx.rect(panelX, currentY, pW, pH);
+    }
+    ctx.fill();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 ${isNarrow ? 14 : 15}px system-ui, sans-serif`;
+    ctx.fillText('⭐ ASCEND (PRESTIGE RESTART)', panelX + pW / 2, currentY + pH / 2, pW);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    currentY += pH + 10;
+  }
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = `700 ${isNarrow ? 14 : 15}px system-ui, sans-serif`;
+  ctx.fillText('UPGRADE TREE', panelX, currentY, panelWidth);
+  currentY += 22;
+
+  const cardHeight = isNarrow ? 52 : 56;
+  const cardSpacing = 6;
 
   for (const up of balance.upgrades) {
     const lvl = getUpgradeLevel(state, up.id);
@@ -98,7 +226,6 @@ export function drawUpgradeScreen(
     const maxed = lvl >= up.maxLevel;
     const affordable = state.shards >= cost && !maxed;
 
-    // Card background
     ctx.fillStyle = maxed ? '#1e293b' : affordable ? '#172554' : '#0f172a';
     ctx.beginPath();
     if (ctx.roundRect) {
@@ -112,18 +239,16 @@ export function drawUpgradeScreen(
     ctx.strokeStyle = maxed ? '#334155' : affordable ? '#38bdf8' : '#1e293b';
     ctx.stroke();
 
-    // Text inside card
     ctx.fillStyle = '#e2e8f0';
-    ctx.font = `700 ${isNarrow ? 13 : 14}px system-ui, sans-serif`;
-    ctx.fillText(`${up.name} (Lvl ${lvl}/${up.maxLevel})`, panelX + 12, currentY + 10, panelWidth - 110);
+    ctx.font = `700 ${isNarrow ? 12 : 13}px system-ui, sans-serif`;
+    ctx.fillText(`${up.name} (Lvl ${lvl}/${up.maxLevel})`, panelX + 12, currentY + 8, panelWidth - 110);
 
     ctx.fillStyle = '#94a3b8';
-    ctx.font = `400 ${isNarrow ? 11 : 12}px system-ui, sans-serif`;
-    ctx.fillText(up.description, panelX + 12, currentY + 30, panelWidth - 110);
+    ctx.font = `400 ${isNarrow ? 10 : 11}px system-ui, sans-serif`;
+    ctx.fillText(up.description, panelX + 12, currentY + 28, panelWidth - 110);
 
-    // Buy button or Maxed badge
-    const btnW = 90;
-    const btnH = 34;
+    const btnW = 86;
+    const btnH = 32;
     const btnX = panelX + panelWidth - btnW - 10;
     const btnY = currentY + (cardHeight - btnH) / 2;
 
@@ -141,7 +266,7 @@ export function drawUpgradeScreen(
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = affordable ? '#070a14' : '#94a3b8';
-      ctx.font = `700 ${isNarrow ? 12 : 13}px system-ui, sans-serif`;
+      ctx.font = `700 ${isNarrow ? 11 : 12}px system-ui, sans-serif`;
       ctx.fillText(`${cost}`, btnX + btnW / 2, btnY + btnH / 2, btnW);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
@@ -158,10 +283,9 @@ export function drawUpgradeScreen(
     currentY += cardHeight + cardSpacing;
   }
 
-  // Next Round Button at bottom
-  currentY += 8;
+  currentY += 6;
   const nrW = panelWidth;
-  const nrH = isNarrow ? 44 : 48;
+  const nrH = isNarrow ? 42 : 46;
   setNextRoundButton(panelX, currentY, nrW, nrH);
 
   ctx.fillStyle = '#22c55e';
@@ -176,7 +300,7 @@ export function drawUpgradeScreen(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff';
-  ctx.font = `700 ${isNarrow ? 16 : 18}px system-ui, sans-serif`;
+  ctx.font = `700 ${isNarrow ? 15 : 17}px system-ui, sans-serif`;
   ctx.fillText('START NEXT ROUND', panelX + nrW / 2, currentY + nrH / 2, nrW);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
