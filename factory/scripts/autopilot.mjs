@@ -115,26 +115,50 @@ function parseBuilderOutput(rawText) {
   const summary = summaryMatch ? summaryMatch[1].trim() : 'Atnaujintas žaidimo kodas';
 
   const files = [];
-  const fileRegex = /===FILE:\s*([^\r\n=]+?)===\r?\n([\s\S]*?)===END_FILE===/g;
-  let match;
-  while ((match = fileRegex.exec(text)) !== null) {
-    const filePath = match[1].trim();
-    let content = match[2];
-    content = content.replace(/^\s*```[a-zA-Z0-9_-]*\r?\n/, '').replace(/\r?\n```\s*$/, '');
-    if (filePath && content.trim()) {
-      files.push({ path: filePath, action: 'write', content: content.trimEnd() + '\n' });
+
+  // 1. Pagrindinis formatas: ===FILE: path=== ... (su arba be ===END_FILE=== pabaigoje)
+  const headerRegex = /^[\t ]*={2,}\s*FILE:\s*([^\r\n=]+?)\s*={2,}[\t ]*$/gim;
+  const matches = [...text.matchAll(headerRegex)];
+
+  for (let i = 0; i < matches.length; i += 1) {
+    const filePath = matches[i][1].trim().replace(/^`+|`+$/g, '');
+    const startIdx = matches[i].index + matches[i][0].length;
+    const nextStart = i + 1 < matches.length ? matches[i + 1].index : text.length;
+    let chunk = text.slice(startIdx, nextStart);
+
+    const endMarkerIdx = chunk.search(/^[\t ]*={2,}\s*END_FILE\s*={2,}[\t ]*$/im);
+    if (endMarkerIdx !== -1) {
+      chunk = chunk.slice(0, endMarkerIdx);
+    }
+
+    chunk = chunk.trim();
+    chunk = chunk.replace(/^```[a-zA-Z0-9_-]*\r?\n/, '').replace(/\r?\n```$/, '').trim();
+    if (filePath && chunk) {
+      files.push({ path: filePath, action: 'write', content: chunk + '\n' });
     }
   }
 
-  const deleteRegex = /===DELETE_FILE:\s*([^\r\n=]+?)===/g;
-  while ((match = deleteRegex.exec(text)) !== null) {
-    const filePath = match[1].trim();
+  const deleteRegex = /^[\t ]*={2,}\s*DELETE_FILE:\s*([^\r\n=]+?)\s*={2,}[\t ]*$/gim;
+  for (const m of text.matchAll(deleteRegex)) {
+    const filePath = m[1].trim().replace(/^`+|`+$/g, '');
     if (filePath) {
       files.push({ path: filePath, action: 'delete', content: '' });
     }
   }
 
-  // Atsarginis JSON nuskaitymas, jei modelis visgi grąžintų JSON
+  // 2. Atsarginis formatas: Markdown kodo blokai su game/src/... keliu viršuje
+  if (files.length === 0) {
+    const mdRegex = /(?:^|\n)[^\n]*?(game\/src\/[a-zA-Z0-9._/-]+\.(?:ts|json|css))[^\n]*\r?\n```[a-zA-Z0-9_-]*\r?\n([\s\S]*?)```/g;
+    for (const m of text.matchAll(mdRegex)) {
+      const filePath = m[1].trim();
+      const content = m[2].trim();
+      if (filePath && content) {
+        files.push({ path: filePath, action: 'write', content: content + '\n' });
+      }
+    }
+  }
+
+  // 3. Atsarginis JSON nuskaitymas
   if (files.length === 0) {
     try {
       const start = text.indexOf('{');
@@ -146,7 +170,7 @@ function parseBuilderOutput(rawText) {
         }
       }
     } catch {
-      // nepavyko — grąžinsime tuščią sąrašą ir sistema pakartos su aiškia pastaba
+      // nepavyko — grąžinsime tuščią sąrašą ir sistema pakartos
     }
   }
 
@@ -166,7 +190,7 @@ function validateAllowedPath(relPath, action) {
 
 function applyFileChanges(files) {
   if (!Array.isArray(files) || files.length === 0) {
-    throw new Error('Programuotojas negrąžino jokių failų pakeitimų (naudokite ===FILE: path=== ... ===END_FILE=== formatą)');
+    throw new Error('Programuotojas negrąžino jokių failų pakeitimų (naudokite ===FILE: game/src/...=== ... ===END_FILE=== formatą)');
   }
   for (const f of files) {
     const action = f.action === 'delete' ? 'delete' : 'write';
@@ -333,6 +357,58 @@ async function testViewport(browser, baseUrl, cfg) {
   return { name: cfg.name, label: cfg.label, consoleErrors, pageErrors, failedRequests, crashError, renderCheck, activeShot };
 }
 
+async function callVisionWithRetry(desktopShot, mobileShot) {
+  const images = [
+    { mimeType: 'image/png', base64: fs.readFileSync(desktopShot).toString('base64') },
+    { mimeType: 'image/png', base64: fs.readFileSync(mobileShot).toString('base64') }
+  ];
+
+  const opts = {
+    role: 'vision',
+    system: `You are a strict QA Visual Auditor for minimalist procedural HTML5 Canvas games.
+Image 1 is Desktop 16:9 (1280x720). Image 2 is Mobile 9:16 Portrait (390x844).
+Flag ONLY real defects as blockers: blank/broken screen, text overlapping unreadable, buttons/panels clipped outside left/right/bottom edges, terrible contrast.
+Minimalist procedural geometric graphics are intentional and good. Return ONLY valid JSON.`,
+    prompt: `Inspect Image 1 (16:9) and Image 2 (9:16). Return JSON:
+{
+  "verdict": "PASS" or "FAIL",
+  "score": 1 to 10,
+  "blockers": ["critical visual defects only; empty if PASS"],
+  "minors": ["specific polish ideas to reach 9-10/10"],
+  "summary": "1-sentence Lithuanian visual summary"
+}`,
+    images,
+    expectJson: true,
+    maxTokens: 1200,
+    temperature: 0.1,
+    timeoutMs: 45000
+  };
+
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const vRes = await callAI(opts);
+      return { status: 'RAN', provider: `${vRes.provider}/${vRes.model}`, ...vRes.json };
+    } catch (err) {
+      if (attempt === 1 && !err.allAuthFailed) {
+        console.warn('[Autopilot Vision] Laikinas trikdis (503/429) — laukiama 30 sek. ir kartojama Vision patikra...');
+        await sleep(30000);
+        clearSessionFailures();
+        continue;
+      }
+      console.warn(`[Autopilot Vision] Nepasiekiamas: ${err.message}`);
+      return {
+        status: 'SKIPPED',
+        provider: 'none',
+        verdict: 'SKIPPED',
+        score: null,
+        blockers: [],
+        minors: [],
+        summary: 'Vision DI laikinai nepasiekiamas'
+      };
+    }
+  }
+}
+
 async function runLocalQaAndVision() {
   fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
 
@@ -403,38 +479,7 @@ async function runLocalQaAndVision() {
   let vision = { status: 'SKIPPED', provider: 'none', verdict: 'SKIPPED', score: null, blockers: [], minors: [], summary: '' };
 
   if (blockers.length === 0 && desktopShot && mobileShot && fs.existsSync(desktopShot) && fs.existsSync(mobileShot)) {
-    const images = [
-      { mimeType: 'image/png', base64: fs.readFileSync(desktopShot).toString('base64') },
-      { mimeType: 'image/png', base64: fs.readFileSync(mobileShot).toString('base64') }
-    ];
-
-    try {
-      const vRes = await callAI({
-        role: 'vision',
-        system: `You are a strict QA Visual Auditor for minimalist procedural HTML5 Canvas games.
-Image 1 is Desktop 16:9 (1280x720). Image 2 is Mobile 9:16 Portrait (390x844).
-Flag ONLY real defects as blockers: blank/broken screen, text overlapping unreadable, buttons/panels clipped outside left/right/bottom edges, terrible contrast.
-Minimalist procedural geometric graphics are intentional and good. Return ONLY valid JSON.`,
-        prompt: `Inspect Image 1 (16:9) and Image 2 (9:16). Return JSON:
-{
-  "verdict": "PASS" or "FAIL",
-  "score": 1 to 10,
-  "blockers": ["critical visual defects only; empty if PASS"],
-  "minors": ["specific polish ideas to reach 9-10/10"],
-  "summary": "1-sentence Lithuanian visual summary"
-}`,
-        images,
-        expectJson: true,
-        maxTokens: 1200,
-        temperature: 0.1,
-        timeoutMs: 45000
-      });
-      vision = { status: 'RAN', provider: `${vRes.provider}/${vRes.model}`, ...vRes.json };
-    } catch (err) {
-      console.warn(`[Autopilot Vision] Nepasiekiamas: ${err.message}`);
-      vision.summary = 'Vision DI laikinai nepasiekiamas';
-    }
-
+    vision = await callVisionWithRetry(desktopShot, mobileShot);
     if (vision.status === 'RAN' && vision.verdict === 'FAIL') {
       const vb = Array.isArray(vision.blockers) ? vision.blockers.filter(Boolean) : [];
       blockers.push(...(vb.length ? vb : ['Vision DI grąžino FAIL']).map((b) => `[Vision DI] ${b}`));
@@ -452,11 +497,13 @@ Minimalist procedural geometric graphics are intentional and good. Return ONLY v
   };
 }
 
-async function pickNextOpenIssue() {
-  const issues = (await listIssues({ state: 'open', labels: ['ai-task'] }))
+async function listOpenTaskIssues() {
+  return (await listIssues({ state: 'open', labels: ['ai-task'] }))
     .filter((i) => !i.pull_request)
     .sort((a, b) => a.number - b.number);
+}
 
+function pickNextIssueFromList(issues) {
   const hasLabel = (issue, name) => (issue.labels || []).some((l) => l.name === name);
   const eligible = issues.filter((i) => !hasLabel(i, 'status:blocked') && !hasLabel(i, 'status:in-review'));
   return eligible.find((i) => hasLabel(i, 'status:ready')) || eligible[0] || null;
@@ -478,7 +525,7 @@ Strict rules:
 3. Zero external dependencies or assets: pure TypeScript, HTML5 Canvas 2D, and Web Audio API.
 4. TypeScript strict mode is ON (strict, noUnusedLocals, noUnusedParameters). "tsc --noEmit && vite build" MUST pass with zero errors.
 5. Preserve all existing working gameplay while cleanly implementing the task.
-6. Responsive 16:9 desktop AND 9:16 mobile (390x844) guarantee: NEVER let panels, cards, buttons, or text clip outside edges. Clamp panel widths to Math.min(width - 24, maxPanelWidth), use compact typography/padding on narrow screens (width < 520), and always pass maxWidth to ctx.fillText(text, x, y, maxWidth).
+6. Responsive 16:9 desktop AND 9:16 mobile (390x844) guarantee: NEVER let HUD text, score labels, panels, cards, or buttons overlap gameplay elements or clip outside edges. Keep top HUD strictly in the top safe margin (y <= 56) away from central game circles/targets, clamp panel widths to Math.min(width - 24, maxPanelWidth), and always pass maxWidth to ctx.fillText(text, x, y, maxWidth).
 7. Browser stability & Web Audio safety: ALWAYS wrap Web Audio API creation/playback in try/catch, reuse a single AudioContext, cap active particles <= 120 and floating texts <= 40.
 8. OUTPUT FORMAT (plain text, NOT JSON, NO markdown code fences inside file blocks):
 SUMMARY: Short 1-2 sentence summary of changes
@@ -509,20 +556,25 @@ Respond strictly using SUMMARY: and ===FILE: path=== ... ===END_FILE=== blocks f
 }
 
 async function callReviewer({ issue, diff, exportsSummary, excludeProvider }) {
+  const isTruncated = diff.length > 11000;
+  const compactDiff = isTruncated
+    ? `${diff.slice(0, 11000)}\n\n... [DIFF VIEW TRUNCATED AT 11000 CHARS — ACTUAL FILES ARE COMPLETE AND PASSED tsc --noEmit && vite build] ...`
+    : diff;
+
   const system = `You are a Strict Senior Code Reviewer inspecting a compact git diff for an HTML5 TypeScript game.
-CRITICAL FACT: "tsc --noEmit && vite build" ALREADY PASSED with ZERO errors after applying this diff.
-All imports from unchanged files listed in EXISTING WORKSPACE EXPORTS are valid — NEVER flag them as missing.
-Check strictly for real runtime bugs, NaN math, missing core issue requirements, unbounded particle/audio creation, or UI overflowing 390px mobile screens.
+CRITICAL VERIFIED FACTS (DO NOT CONTRADICT):
+1. "tsc --noEmit && vite build" (with strict: true) ALREADY PASSED with ZERO errors on the actual complete files.
+2. NEVER report syntax errors, unclosed braces/functions, truncated files, missing imports, or undefined variables/properties — if the diff cuts off or hides surrounding declarations, that is ONLY because this diff preview is compact/truncated.
+3. Focus ONLY on real runtime/logic defects visible in the diff: NaN/Infinity math, division by zero, broken click/touch hitboxes, missing core Issue requirements, or UI/HUD overlapping or overflowing 390px mobile screens.
 Keep response concise. Return ONLY valid JSON.`;
 
-  const compactDiff = diff.slice(0, 11000);
   const prompt = `ISSUE #${issue.number}: ${issue.title}
 ${String(issue.body || '').slice(0, 1500)}
 
 EXISTING EXPORTS (verified by tsc):
 ${exportsSummary}
 
-GIT DIFF (truncated if >11k chars):
+GIT DIFF:
 \`\`\`diff
 ${compactDiff}
 \`\`\`
@@ -530,7 +582,7 @@ ${compactDiff}
 Return compact JSON:
 {
   "verdict": "APPROVED" or "CHANGES_REQUESTED",
-  "blockers": ["critical bugs only; empty array if APPROVED"],
+  "blockers": ["real runtime/gameplay/layout bugs only; NEVER syntax/truncation/undefined-var claims; empty array if APPROVED"],
   "minors": ["max 2 short polish notes"],
   "summary": "1-sentence verdict"
 }
@@ -685,7 +737,7 @@ async function executeCycle({ issue, gdd, isPolish, baselineVisionScore }) {
     }
 
     if (lastQa.vision.status !== 'RAN') {
-      console.warn('[Autopilot QA] Vision DI buvo nepasiekiamas — saugumo sumetimais automatinis Merge praleidžiamas.');
+      console.warn('[Autopilot QA] Vision DI buvo nepasiekiamas net po pakartojimo — automatinis Merge praleidžiamas.');
       feedback = 'Vision DI momentarily unavailable for final verification.';
       continue;
     }
@@ -783,11 +835,19 @@ async function main() {
     console.log(`\n================ CIKLAS ${cycle}/${MAX_CYCLES} ================`);
     try {
       syncToOriginMain();
-      let issue = await pickNextOpenIssue();
+      const openTasks = await listOpenTaskIssues();
+      let issue = pickNextIssueFromList(openTasks);
       let isPolish = false;
       let baselineScore = latestVisionScore;
 
       if (!issue) {
+        // Nepradedame [Polish], jei liko užblokuotų pradinių žaidimo etapų (Step X/5)
+        const unfinishedCore = openTasks.filter((i) => !(i.labels || []).some((l) => l.name === 'ai-polish'));
+        if (unfinishedCore.length > 0) {
+          stopReason = `Liko neužbaigtas pradinis etapas (${unfinishedCore.map((i) => `#${i.number}`).join(', ')}) — tobulinimas nepradėtas`;
+          break;
+        }
+
         if (!ENABLE_POLISH) {
           stopReason = 'Visos suplanuotos užduotys užbaigtos (Auto-Polish išjungtas)';
           break;
