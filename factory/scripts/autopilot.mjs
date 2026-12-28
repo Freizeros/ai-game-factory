@@ -109,6 +109,50 @@ function summarizeExports(srcFiles) {
   return lines.join('\n');
 }
 
+function parseBuilderOutput(rawText) {
+  const text = String(rawText || '');
+  const summaryMatch = text.match(/^\s*SUMMARY:\s*(.+)$/m);
+  const summary = summaryMatch ? summaryMatch[1].trim() : 'Atnaujintas žaidimo kodas';
+
+  const files = [];
+  const fileRegex = /===FILE:\s*([^\r\n=]+?)===\r?\n([\s\S]*?)===END_FILE===/g;
+  let match;
+  while ((match = fileRegex.exec(text)) !== null) {
+    const filePath = match[1].trim();
+    let content = match[2];
+    content = content.replace(/^\s*```[a-zA-Z0-9_-]*\r?\n/, '').replace(/\r?\n```\s*$/, '');
+    if (filePath && content.trim()) {
+      files.push({ path: filePath, action: 'write', content: content.trimEnd() + '\n' });
+    }
+  }
+
+  const deleteRegex = /===DELETE_FILE:\s*([^\r\n=]+?)===/g;
+  while ((match = deleteRegex.exec(text)) !== null) {
+    const filePath = match[1].trim();
+    if (filePath) {
+      files.push({ path: filePath, action: 'delete', content: '' });
+    }
+  }
+
+  // Atsarginis JSON nuskaitymas, jei modelis visgi grąžintų JSON
+  if (files.length === 0) {
+    try {
+      const start = text.indexOf('{');
+      const end = text.lastIndexOf('}');
+      if (start !== -1 && end > start) {
+        const parsed = JSON.parse(text.slice(start, end + 1));
+        if (Array.isArray(parsed.files) && parsed.files.length > 0) {
+          return { summary: parsed.summary || summary, files: parsed.files };
+        }
+      }
+    } catch {
+      // nepavyko — grąžinsime tuščią sąrašą ir sistema pakartos su aiškia pastaba
+    }
+  }
+
+  return { summary, files };
+}
+
 function validateAllowedPath(relPath, action) {
   const clean = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
   if (!/^game\/src\/[a-zA-Z0-9._/-]+$/.test(clean) || clean.includes('..')) {
@@ -122,7 +166,7 @@ function validateAllowedPath(relPath, action) {
 
 function applyFileChanges(files) {
   if (!Array.isArray(files) || files.length === 0) {
-    throw new Error('Programuotojas negrąžino jokių failų pakeitimų');
+    throw new Error('Programuotojas negrąžino jokių failų pakeitimų (naudokite ===FILE: path=== ... ===END_FILE=== formatą)');
   }
   for (const f of files) {
     const action = f.action === 'delete' ? 'delete' : 'write';
@@ -358,7 +402,6 @@ async function runLocalQaAndVision() {
   const mobileShot = viewports[1]?.activeShot || null;
   let vision = { status: 'SKIPPED', provider: 'none', verdict: 'SKIPPED', score: null, blockers: [], minors: [], summary: '' };
 
-  // Kviečiame Vision DI tik jei deterministiniai testai ir Playwright praėjo be lūžių (taupo API kvotą)
   if (blockers.length === 0 && desktopShot && mobileShot && fs.existsSync(desktopShot) && fs.existsSync(mobileShot)) {
     const images = [
       { mimeType: 'image/png', base64: fs.readFileSync(desktopShot).toString('base64') },
@@ -384,7 +427,7 @@ Minimalist procedural geometric graphics are intentional and good. Return ONLY v
         expectJson: true,
         maxTokens: 1200,
         temperature: 0.1,
-        timeoutMs: 40000
+        timeoutMs: 45000
       });
       vision = { status: 'RAN', provider: `${vRes.provider}/${vRes.model}`, ...vRes.json };
     } catch (err) {
@@ -431,38 +474,37 @@ async function callBuilder({ issue, gdd, srcFiles, feedback }) {
   const system = `You are a Senior TypeScript HTML5 Canvas Game Developer.
 Strict rules:
 1. Modify or create files ONLY inside "game/src/". Never touch factory/, docs/, .github/, or package.json.
-2. Zero external dependencies or assets: pure TypeScript, HTML5 Canvas 2D, and Web Audio API.
-3. TypeScript strict mode is ON (strict, noUnusedLocals, noUnusedParameters). "tsc --noEmit && vite build" MUST pass with zero errors.
-4. Preserve all existing working gameplay while cleanly implementing the task.
-5. Responsive 16:9 desktop AND 9:16 mobile (390x844) guarantee: NEVER let panels, cards, buttons, or text clip outside edges. Clamp panel widths to Math.min(width - 24, maxPanelWidth), use compact typography/padding on narrow screens (width < 520), and always pass maxWidth to ctx.fillText(text, x, y, maxWidth).
-6. Browser stability & Web Audio safety: ALWAYS wrap Web Audio API creation/playback in try/catch (headless browsers may reject AudioContext), reuse a single AudioContext, cap active particles to <= 120 and floating texts to <= 40, and never create unbounded loops or oversized offscreen canvases.
-7. Return ONLY valid JSON with full contents of modified/created files.`;
+2. Output ONLY the files you actually create or modify. NEVER repeat unchanged files.
+3. Zero external dependencies or assets: pure TypeScript, HTML5 Canvas 2D, and Web Audio API.
+4. TypeScript strict mode is ON (strict, noUnusedLocals, noUnusedParameters). "tsc --noEmit && vite build" MUST pass with zero errors.
+5. Preserve all existing working gameplay while cleanly implementing the task.
+6. Responsive 16:9 desktop AND 9:16 mobile (390x844) guarantee: NEVER let panels, cards, buttons, or text clip outside edges. Clamp panel widths to Math.min(width - 24, maxPanelWidth), use compact typography/padding on narrow screens (width < 520), and always pass maxWidth to ctx.fillText(text, x, y, maxWidth).
+7. Browser stability & Web Audio safety: ALWAYS wrap Web Audio API creation/playback in try/catch, reuse a single AudioContext, cap active particles <= 120 and floating texts <= 40.
+8. OUTPUT FORMAT (plain text, NOT JSON, NO markdown code fences inside file blocks):
+SUMMARY: Short 1-2 sentence summary of changes
+===FILE: game/src/example.ts===
+// full updated file content here
+===END_FILE===`;
 
   const prompt = `ISSUE #${issue.number}: ${issue.title}
 ${issue.body || ''}
 
-GDD SUMMARY (docs/GDD.md):
-${gdd}
+GDD EXCERPT (docs/GDD.md):
+${gdd.slice(0, 4500)}
 
 CURRENT FILES IN game/src/:
 ${filesBlock}${feedbackBlock}
 
-Return ONLY valid JSON:
-{
-  "summary": "Short 1-2 sentence summary of changes",
-  "files": [
-    { "path": "game/src/example.ts", "action": "write", "content": "full file content" }
-  ]
-}`;
+Respond strictly using SUMMARY: and ===FILE: path=== ... ===END_FILE=== blocks for ONLY the files you create or modify.`;
 
   return callAI({
     role: 'builder',
     system,
     prompt,
-    expectJson: true,
-    maxTokens: 8192,
+    expectJson: false,
+    maxTokens: 16384,
     temperature: 0.2,
-    timeoutMs: 55000
+    timeoutMs: 90000
   });
 }
 
@@ -541,7 +583,7 @@ Return JSON:
     expectJson: true,
     maxTokens: 1400,
     temperature: 0.25,
-    timeoutMs: 40000
+    timeoutMs: 45000
   });
 
   return res.json;
@@ -591,13 +633,14 @@ async function executeCycle({ issue, gdd, isPolish, baselineVisionScore }) {
 
     const builderRes = await callBuilder({ issue, gdd, srcFiles: baseSrcFiles, feedback });
     builderInfo = `${builderRes.provider}/${builderRes.model}`;
-    const plan = builderRes.json;
-    lastSummary = plan?.summary || 'Atnaujintas žaidimo kodas';
+    const plan = parseBuilderOutput(builderRes.text);
+    lastSummary = plan.summary || 'Atnaujintas žaidimo kodas';
 
     try {
-      applyFileChanges(plan?.files);
+      applyFileChanges(plan.files);
     } catch (err) {
-      feedback = `FILE GUARDRAIL ERROR: ${err.message}`;
+      console.warn(`[Autopilot Failai] ${err.message}`);
+      feedback = `FILE FORMAT / GUARDRAIL ERROR: ${err.message}`;
       continue;
     }
 
@@ -880,7 +923,8 @@ async function main() {
     liveUrl
   ];
 
-  await sendTelegram(reportLines.join('\n'));
+  const tgRes = await sendTelegram(reportLines.join('\n'));
+  console.log('[Autopilot] Telegram būsena:', tgRes);
   console.log('\n' + reportLines.join('\n'));
 }
 
