@@ -23,13 +23,13 @@ export function loadPlayerState(): PlayerState {
     if (!raw) return createDefaultPlayerState();
     const parsed = JSON.parse(raw) as Partial<PlayerState>;
     return {
-      shards: typeof parsed.shards === 'number' ? parsed.shards : 0,
-      totalShardsEarned: typeof parsed.totalShardsEarned === 'number' ? parsed.totalShardsEarned : 0,
+      shards: Number.isFinite(parsed.shards) ? Math.max(0, Math.floor(parsed.shards!)) : 0,
+      totalShardsEarned: Number.isFinite(parsed.totalShardsEarned) ? Math.max(0, Math.floor(parsed.totalShardsEarned!)) : 0,
       upgrades: parsed.upgrades && typeof parsed.upgrades === 'object' ? parsed.upgrades : {},
-      milestonesUnlocked: Array.isArray(parsed.milestonesUnlocked) ? parsed.milestonesUnlocked : [],
-      highScore: typeof parsed.highScore === 'number' ? parsed.highScore : 0,
-      runsPlayed: typeof parsed.runsPlayed === 'number' ? parsed.runsPlayed : 0,
-      prestigeCount: typeof parsed.prestigeCount === 'number' ? parsed.prestigeCount : 0,
+      milestonesUnlocked: Array.isArray(parsed.milestonesUnlocked) ? parsed.milestonesUnlocked.filter((m): m is string => typeof m === 'string') : [],
+      highScore: Number.isFinite(parsed.highScore) ? Math.max(0, Math.floor(parsed.highScore!)) : 0,
+      runsPlayed: Number.isFinite(parsed.runsPlayed) ? Math.max(0, Math.floor(parsed.runsPlayed!)) : 0,
+      prestigeCount: Number.isFinite(parsed.prestigeCount) ? Math.max(0, Math.floor(parsed.prestigeCount!)) : 0,
     };
   } catch (err) {
     console.warn('Failed to load save state from localStorage:', err);
@@ -39,6 +39,11 @@ export function loadPlayerState(): PlayerState {
 
 export function savePlayerState(state: PlayerState): void {
   try {
+    state.shards = Number.isFinite(state.shards) ? Math.max(0, Math.floor(state.shards)) : 0;
+    state.totalShardsEarned = Number.isFinite(state.totalShardsEarned) ? Math.max(0, Math.floor(state.totalShardsEarned)) : 0;
+    state.highScore = Number.isFinite(state.highScore) ? Math.max(0, Math.floor(state.highScore)) : 0;
+    state.runsPlayed = Number.isFinite(state.runsPlayed) ? Math.max(0, Math.floor(state.runsPlayed)) : 0;
+    state.prestigeCount = Number.isFinite(state.prestigeCount) ? Math.max(0, Math.floor(state.prestigeCount)) : 0;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch (err) {
     console.warn('Failed to save state to localStorage:', err);
@@ -50,12 +55,14 @@ export function getUpgradeConfig(id: string): UpgradeConfig | undefined {
 }
 
 export function getUpgradeLevel(state: PlayerState, id: string): number {
-  return state.upgrades[id] || 0;
+  const lvl = state.upgrades[id];
+  return Number.isFinite(lvl) ? Math.max(0, Math.floor(lvl!)) : 0;
 }
 
 export function computeUpgradeCost(upgrade: UpgradeConfig, level: number): number {
-  const cost = upgrade.baseCost * Math.pow(upgrade.costMultiplier, level);
-  return Math.round(cost);
+  const safeLevel = Math.max(0, Math.floor(level));
+  const cost = upgrade.baseCost * Math.pow(upgrade.costMultiplier, safeLevel);
+  return Number.isFinite(cost) ? Math.max(1, Math.round(cost)) : upgrade.baseCost;
 }
 
 export function getUpgradeCostForState(state: PlayerState, id: string): number {
@@ -82,7 +89,7 @@ export function buyUpgrade(state: PlayerState, id: string): boolean {
   const cost = computeUpgradeCost(cfg, lvl);
   if (state.shards < cost) return false;
 
-  state.shards -= cost;
+  state.shards = Math.max(0, Math.floor(state.shards - cost));
   state.upgrades[id] = lvl + 1;
   savePlayerState(state);
   return true;
@@ -100,31 +107,36 @@ export function computeClickPower(state: PlayerState): number {
     base *= mult;
   }
   const prestigeBonus = 1 + state.prestigeCount * 0.5;
-  return Math.max(1, Math.round(base * prestigeBonus));
+  const computed = base * prestigeBonus;
+  return Number.isFinite(computed) ? Math.max(1, Math.round(computed)) : 1;
 }
 
 export function computeSpawnRate(state: PlayerState): number {
   const densityLvl = getUpgradeLevel(state, 'density');
   const densityCfg = getUpgradeConfig('density');
-  return balance.baseSpawnRatePerSec + densityLvl * (densityCfg?.effectValue ?? 0.25);
+  const rate = balance.baseSpawnRatePerSec + densityLvl * (densityCfg?.effectValue ?? 0.25);
+  return Number.isFinite(rate) ? Math.max(0.1, rate) : 1;
 }
 
 export function computeRefractionRadius(state: PlayerState): number {
   const radiusLvl = getUpgradeLevel(state, 'radius');
   const radiusCfg = getUpgradeConfig('radius');
-  return 40 + radiusLvl * (radiusCfg?.effectValue ?? 12);
+  const rad = 40 + radiusLvl * (radiusCfg?.effectValue ?? 12);
+  return Number.isFinite(rad) ? Math.max(10, rad) : 40;
 }
 
 export function computeAutoPulseRate(state: PlayerState): number {
   const autoLvl = getUpgradeLevel(state, 'auto_emitter');
   const autoCfg = getUpgradeConfig('auto_emitter');
-  return autoLvl * (autoCfg?.effectValue ?? 1);
+  const rate = autoLvl * (autoCfg?.effectValue ?? 1);
+  return Number.isFinite(rate) ? Math.max(0, rate) : 0;
 }
 
 export function computeCritChance(state: PlayerState): number {
   const critLvl = getUpgradeLevel(state, 'crit_pulse');
   const critCfg = getUpgradeConfig('crit_pulse');
-  return critLvl * (critCfg?.effectValue ?? 0.08);
+  const chance = critLvl * (critCfg?.effectValue ?? 0.08);
+  return Number.isFinite(chance) ? Math.max(0, Math.min(1, chance)) : 0;
 }
 
 export function checkMilestones(state: PlayerState): string[] {
@@ -144,7 +156,7 @@ export function checkMilestones(state: PlayerState): string[] {
 }
 
 export function prestigeReset(state: PlayerState): void {
-  state.prestigeCount += 1;
+  state.prestigeCount = Math.max(0, Math.floor(state.prestigeCount + 1));
   state.shards = 0;
   state.upgrades = {};
   savePlayerState(state);
