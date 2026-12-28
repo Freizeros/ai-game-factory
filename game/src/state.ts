@@ -1,7 +1,7 @@
 import { BalanceConfig, PlayerState, UpgradeConfig } from './types';
 import balanceJson from './balance.json';
 
-const STORAGE_KEY = 'prism_surge_save_v1';
+const STORAGE_KEY = 'prism_surge_save_v2';
 
 export const balance: BalanceConfig = balanceJson as BalanceConfig;
 
@@ -115,14 +115,14 @@ export function computeSpawnRate(state: PlayerState): number {
   const densityLvl = getUpgradeLevel(state, 'density');
   const densityCfg = getUpgradeConfig('density');
   const rate = balance.baseSpawnRatePerSec + densityLvl * (densityCfg?.effectValue ?? 0.25);
-  return Number.isFinite(rate) ? Math.max(0.1, rate) : 1;
+  return Number.isFinite(rate) ? Math.max(0.1, Math.min(6, rate)) : 1;
 }
 
 export function computeRefractionRadius(state: PlayerState): number {
   const radiusLvl = getUpgradeLevel(state, 'radius');
   const radiusCfg = getUpgradeConfig('radius');
-  const rad = 40 + radiusLvl * (radiusCfg?.effectValue ?? 12);
-  return Number.isFinite(rad) ? Math.max(10, rad) : 40;
+  const rad = 75 + radiusLvl * (radiusCfg?.effectValue ?? 12);
+  return Number.isFinite(rad) ? Math.max(30, Math.min(300, rad)) : 75;
 }
 
 export function computeAutoPulseRate(state: PlayerState): number {
@@ -137,6 +137,14 @@ export function computeCritChance(state: PlayerState): number {
   const critCfg = getUpgradeConfig('crit_pulse');
   const chance = critLvl * (critCfg?.effectValue ?? 0.08);
   return Number.isFinite(chance) ? Math.max(0, Math.min(1, chance)) : 0;
+}
+
+export function computeComboMultiplier(state: PlayerState, combo: number): number {
+  const comboLvl = getUpgradeLevel(state, 'combo_mult');
+  const comboCfg = getUpgradeConfig('combo_mult');
+  const bonusPerCombo = 0.1 + comboLvl * (comboCfg?.effectValue ?? 0.2);
+  const mult = 1 + Math.min(combo, 20) * bonusPerCombo;
+  return Number.isFinite(mult) ? Math.max(1, mult) : 1;
 }
 
 export function checkMilestones(state: PlayerState): string[] {

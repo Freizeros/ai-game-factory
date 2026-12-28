@@ -21,29 +21,29 @@ export interface FloatingText {
   life: number;
 }
 
-const MAX_PARTICLES = 120;
-const MAX_FLOATING_TEXTS = 40;
+const MAX_PARTICLES = 100;
+const MAX_FLOATING_TEXTS = 30;
 
 let particles: Particle[] = [];
 let floatingTexts: FloatingText[] = [];
 
-export function spawnExplosion(x: number, y: number, color: string = '#38bdf8', count: number = 12): void {
+export function spawnExplosion(x: number, y: number, color: string = '#38bdf8', count: number = 10): void {
   const safeCount = Math.max(0, Math.min(MAX_PARTICLES, Math.floor(count)));
   for (let i = 0; i < safeCount; i++) {
     if (particles.length >= MAX_PARTICLES) {
       particles.shift();
     }
     const angle = Math.random() * Math.PI * 2;
-    const speed = 2 + Math.random() * 5;
+    const speed = 1.5 + Math.random() * 4;
     particles.push({
       x: Number.isFinite(x) ? x : 0,
       y: Number.isFinite(y) ? y : 0,
       vx: Number.isFinite(Math.cos(angle) * speed) ? Math.cos(angle) * speed : 1,
       vy: Number.isFinite(Math.sin(angle) * speed) ? Math.sin(angle) * speed : 1,
-      radius: Math.max(1, Math.min(20, 2 + Math.random() * 3)),
+      radius: Math.max(1, Math.min(15, 1.5 + Math.random() * 2.5)),
       color,
       alpha: 1,
-      decay: 0.02 + Math.random() * 0.03,
+      decay: 0.025 + Math.random() * 0.035,
     });
   }
 }
@@ -58,8 +58,8 @@ export function spawnFloatingText(x: number, y: number, text: string, color: str
     text,
     color,
     alpha: 1,
-    vy: -1.2,
-    life: 1.0,
+    vy: -1.0,
+    life: 0.8,
   });
 }
 
@@ -85,7 +85,7 @@ export function updateParticles(): void {
       continue;
     }
     ft.y += ft.vy;
-    ft.life -= 0.025;
+    ft.life -= 0.03;
     ft.alpha = Math.max(0, Math.min(1, ft.life));
     if (ft.life <= 0 || !Number.isFinite(ft.x) || !Number.isFinite(ft.y)) {
       floatingTexts.splice(i, 1);
@@ -117,7 +117,7 @@ export function drawParticles(ctx: CanvasRenderingContext2D): void {
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, ft.alpha));
     ctx.fillStyle = ft.color;
-    ctx.font = '700 16px system-ui, sans-serif';
+    ctx.font = '700 15px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(ft.text, ft.x, ft.y);
