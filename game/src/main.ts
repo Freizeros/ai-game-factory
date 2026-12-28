@@ -72,20 +72,21 @@ function startNewRound(): void {
   gameMode = 'playing';
 }
 
-// Spawn a crystal at a random edge with clamped random velocity
+// Spawn a crystal at a random edge with clamped bounds and safe margins
 function spawnCrystal(): void {
-  const r = Math.max(4, Math.min(50, 12 + Math.random() * 8));
+  const r = Math.max(10, Math.min(35, 12 + Math.random() * 8));
   const side = Math.floor(Math.random() * 4);
   let x = 0,
     y = 0;
+  const topMargin = 60; // Keep away from top HUD banner
   switch (side) {
     case 0: // top
       x = Math.random() * width;
-      y = -r;
+      y = topMargin - r;
       break;
     case 1: // right
       x = width + r;
-      y = Math.random() * height;
+      y = topMargin + Math.random() * (height - topMargin);
       break;
     case 2: // bottom
       x = Math.random() * width;
@@ -93,11 +94,13 @@ function spawnCrystal(): void {
       break;
     case 3: // left
       x = -r;
-      y = Math.random() * height;
+      y = topMargin + Math.random() * (height - topMargin);
       break;
   }
   const speed = 25 + Math.random() * 20;
-  const angle = Math.atan2(height / 2 - y, width / 2 - x);
+  const targetX = Math.max(r, Math.min(width - r, width * (0.2 + Math.random() * 0.6)));
+  const targetY = Math.max(topMargin + r, Math.min(height - r, height * (0.3 + Math.random() * 0.5)));
+  const angle = Math.atan2(targetY - y, targetX - x);
   const vx = Number.isFinite(Math.cos(angle) * speed) ? Math.cos(angle) * speed : 10;
   const vy = Number.isFinite(Math.sin(angle) * speed) ? Math.sin(angle) * speed : 10;
   crystals.push({ x, y, vx, vy, radius: r });
@@ -268,10 +271,10 @@ function render(currentTime: number): void {
         c &&
         Number.isFinite(c.x) &&
         Number.isFinite(c.y) &&
-        c.x > -100 &&
-        c.x < width + 100 &&
-        c.y > -100 &&
-        c.y < height + 100
+        c.x > -120 &&
+        c.x < width + 120 &&
+        c.y > -120 &&
+        c.y < height + 120
     );
 
     renderGameScene(
