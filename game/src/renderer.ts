@@ -260,46 +260,49 @@ export function renderGameScene(
   // Draw particle bursts & floating texts
   drawParticles(ctx);
 
-  // --- Safe Top HUD Layout & Round Timer Progress Bar (Mobile Overlap Fix) ---
+  // --- Safe Top HUD Layout & Round Timer Progress Bar (Strict Non-Overlapping Mobile & Desktop Rules) ---
   const isNarrow = width < 520;
-  const topBarY = Math.min(28, height * 0.035);
+  const topBarY = 10; // Keep strictly within top safe margin (y <= 56)
 
-  // Compute safe available center width between left margin (12px) and Upgrades button on right
-  const btnW = isNarrow ? 92 : 100;
+  // Layout geometry: Shards on left, Upgrades button on right, Timer centered or cleanly spaced
+  const btnW = isNarrow ? 84 : 96;
+  const btnH = 32;
   const rightButtonRightEdge = width - 12;
   const rightButtonLeftEdge = rightButtonRightEdge - btnW;
   const leftMargin = 12;
-  const availableHudWidth = Math.max(120, rightButtonLeftEdge - leftMargin - 16);
-  const hudCenterX = leftMargin + availableHudWidth / 2;
 
-  ctx.textAlign = 'center';
+  // On narrow mobile 9:16, split layout or stack cleanly to prevent any overlap
+  ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
 
   const safeShards = Number.isFinite(playerState.shards) ? Math.max(0, Math.floor(playerState.shards)) : 0;
+  const formattedShards = safeShards.toLocaleString();
 
-  // Crisp Shards Counter (Strictly constrained within availableHudWidth to prevent mobile overlap)
+  // 1. Shards Counter (Left aligned with ample touch/padding margin)
   ctx.fillStyle = '#38bdf8';
-  ctx.font = `700 ${isNarrow ? 16 : 22}px system-ui, sans-serif`;
+  ctx.font = `700 ${isNarrow ? 15 : 19}px system-ui, sans-serif`;
   ctx.shadowColor = '#38bdf8';
   ctx.shadowBlur = 8;
-  ctx.fillText(`${safeShards} Shards`, hudCenterX, topBarY, availableHudWidth);
+  const shardsLabel = `${formattedShards} Shards`;
+  const maxShardsWidth = Math.max(80, rightButtonLeftEdge - leftMargin - 12);
+  ctx.fillText(shardsLabel, leftMargin, topBarY, maxShardsWidth);
   ctx.shadowBlur = 0;
 
-  // Integrated Visual Progress Bar & Timer below currency
+  // Timer & Progress Bar (Placed below Shards or cleanly centered if wide enough)
   if (running) {
     const remaining = Math.max(0, roundDurationMs - elapsed) / 1000;
     const progress = Math.max(0, Math.min(1, elapsed / roundDurationMs));
 
-    const barW = Math.min(availableHudWidth, 200);
-    const barH = 6;
-    const barX = hudCenterX - barW / 2;
-    const barY = topBarY + 22;
+    const barW = isNarrow ? Math.min(160, rightButtonLeftEdge - leftMargin - 12) : 220;
+    const barH = 5;
+    const barX = leftMargin;
+    const barY = topBarY + 24;
 
     // Track background
     ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
     ctx.beginPath();
     if (ctx.roundRect) {
-      ctx.roundRect(barX, barY, barW, barH, 3);
+      ctx.roundRect(barX, barY, barW, barH, 2.5);
     } else {
       ctx.rect(barX, barY, barW, barH);
     }
@@ -309,35 +312,33 @@ export function renderGameScene(
     const fillRatio = Math.max(0, Math.min(1, 1 - progress));
     ctx.fillStyle = fillRatio > 0.25 ? '#34d399' : '#f87171';
     ctx.shadowColor = fillRatio > 0.25 ? '#34d399' : '#f87171';
-    ctx.shadowBlur = 6;
+    ctx.shadowBlur = 5;
     ctx.beginPath();
     if (ctx.roundRect) {
-      ctx.roundRect(barX, barY, barW * fillRatio, barH, 3);
+      ctx.roundRect(barX, barY, barW * fillRatio, barH, 2.5);
     } else {
       ctx.rect(barX, barY, barW * fillRatio, barH);
     }
     ctx.fill();
     ctx.shadowBlur = 0;
 
-    // Timer & Combo text below progress bar with scaling combo indicator juice
+    // Timer & Combo text
     ctx.fillStyle = '#facc15';
-    const comboScaleBonus = combo > 1 ? Math.min(4, combo * 0.5) : 0;
-    ctx.font = `700 ${Math.round((isNarrow ? 10 : 12) + comboScaleBonus)}px system-ui, sans-serif`;
+    ctx.font = `700 ${isNarrow ? 10 : 11}px system-ui, sans-serif`;
     let subText = `TIME: ${remaining.toFixed(1)}s`;
     if (combo > 1) {
       subText += ` | COMBO x${comboMult.toFixed(1)}`;
     }
-    ctx.fillText(subText, hudCenterX, barY + 10, availableHudWidth);
+    ctx.fillText(subText, barX, barY + 8, barW);
   } else {
     ctx.fillStyle = '#f87171';
-    ctx.font = `600 ${isNarrow ? 10 : 12}px system-ui, sans-serif`;
-    ctx.fillText('ROUND COMPLETE - HARVESTING SHOCKWAVE', hudCenterX, topBarY + 26, availableHudWidth);
+    ctx.font = `600 10px system-ui, sans-serif`;
+    ctx.fillText('ROUND COMPLETE', leftMargin, topBarY + 24, 160);
   }
 
-  // --- High-Contrast Neon UPGRADES Button (Desktop & Mobile Touch Optimized) ---
-  const btnH = 36;
+  // --- High-Contrast Neon UPGRADES Button (Ample Touch Padding & Zero Collision) ---
   const btnX = rightButtonLeftEdge;
-  const btnY = 14;
+  const btnY = topBarY;
 
   ctx.save();
   // Vibrant glowing neon background fill
@@ -358,14 +359,14 @@ export function renderGameScene(
   ctx.lineWidth = 2;
   ctx.strokeStyle = '#38bdf8';
   ctx.shadowColor = '#38bdf8';
-  ctx.shadowBlur = 12;
+  ctx.shadowBlur = 10;
   ctx.stroke();
 
-  // Button text
+  // Button text with crisp scaling
   ctx.fillStyle = '#ffffff';
   ctx.shadowColor = '#38bdf8';
   ctx.shadowBlur = 6;
-  ctx.font = `700 ${isNarrow ? 12 : 13}px system-ui, sans-serif`;
+  ctx.font = `700 ${isNarrow ? 11 : 12}px system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('⚡ UPGRADES', btnX + btnW / 2, btnY + btnH / 2, btnW);
