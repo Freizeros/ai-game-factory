@@ -1,105 +1,109 @@
 {
   "roundDurationSec": 40,
-  "currencyName": "Shards",
-  "baseReward": 2,
-  "baseSpawnRatePerSec": 1,
-  "targetWinCurrency": 15000,
+  "currencyName": "Karma Coins",
+  "baseReward": 25,
+  "baseSpawnRatePerSec": 1.6,
+  "targetWinCurrency": 5000,
   "upgrades": [
     {
       "id": "power",
-      "name": "Beam Core Power",
-      "description": "Increases base Shards dropped per laser prism hit.",
-      "baseCost": 10,
-      "costMultiplier": 1.45,
-      "maxLevel": 12,
-      "effectType": "click_power",
-      "effectValue": 1
-    },
-    {
-      "id": "density",
-      "name": "Prism Density",
-      "description": "Increases the spawn frequency of target crystal prisms.",
+      "name": "Squeaky Hammer",
+      "description": "Increases manual prank rage damage per tap.",
       "baseCost": 15,
-      "costMultiplier": 1.5,
-      "maxLevel": 10,
+      "costMultiplier": 1.48,
+      "maxLevel": 15,
+      "effectType": "click_power",
+      "effectValue": 2
+    },
+    {
+      "id": "spawn",
+      "name": "Auto-Prankster",
+      "description": "Deploys automatic floating pranks every second.",
+      "baseCost": 35,
+      "costMultiplier": 1.52,
+      "maxLevel": 12,
       "effectType": "spawn_rate",
-      "effectValue": 0.25
+      "effectValue": 0.8
     },
     {
-      "id": "radius",
-      "name": "Refraction Radius",
-      "description": "Expands beam contact size and secondary detonation area.",
-      "baseCost": 30,
-      "costMultiplier": 1.55,
-      "maxLevel": 8,
-      "effectType": "radius_or_range",
-      "effectValue": 12
-    },
-    {
-      "id": "auto_emitter",
-      "name": "Orbital Emitter",
-      "description": "Deploys passive floating turrets that continuously fire auto-pulses.",
+      "id": "mult",
+      "name": "Megaphone Boost",
+      "description": "Multiplies all Karma Coins earned at round end.",
       "baseCost": 60,
       "costMultiplier": 1.6,
       "maxLevel": 10,
-      "effectType": "auto_pulse",
-      "effectValue": 1
+      "effectType": "reward_mult",
+      "effectValue": 0.25
     },
     {
-      "id": "combo_mult",
-      "name": "Harmonic Resonance",
-      "description": "Boosts the payout multiplier gained from continuous hit combos.",
-      "baseCost": 120,
-      "costMultiplier": 1.65,
-      "maxLevel": 10,
-      "effectType": "combo_mult",
-      "effectValue": 0.2
-    },
-    {
-      "id": "crit_pulse",
-      "name": "Overcharge Core",
-      "description": "Grants a chance for pulses to critically explode for 4x Shards.",
-      "baseCost": 250,
-      "costMultiplier": 1.7,
+      "id": "crit",
+      "name": "Surprise Confetti",
+      "description": "Chance for pranks to trigger a 3x rage crit explosion.",
+      "baseCost": 50,
+      "costMultiplier": 1.55,
       "maxLevel": 10,
       "effectType": "crit_chance",
-      "effectValue": 0.08
+      "effectValue": 0.05
     },
     {
-      "id": "shard_flux",
-      "name": "Shard Flux Matrix",
-      "description": "Multiplies all Shard payouts directly across every source.",
-      "baseCost": 500,
-      "costMultiplier": 1.8,
+      "id": "pulse",
+      "name": "Siren Horn Wave",
+      "description": "Emits automatic shockwaves of annoyance periodically.",
+      "baseCost": 120,
+      "costMultiplier": 1.65,
       "maxLevel": 8,
-      "effectType": "reward_mult",
-      "effectValue": 0.4
+      "effectType": "auto_pulse",
+      "effectValue": 1.5
+    },
+    {
+      "id": "time",
+      "name": "Coffee Break",
+      "description": "Adds extra seconds to the relaxed round timer.",
+      "baseCost": 90,
+      "costMultiplier": 1.5,
+      "maxLevel": 5,
+      "effectType": "round_time",
+      "effectValue": 5
+    },
+    {
+      "id": "range",
+      "name": "Wide Net Pranks",
+      "description": "Increases the splash area of all deployed pranks.",
+      "baseCost": 75,
+      "costMultiplier": 1.53,
+      "maxLevel": 8,
+      "effectType": "radius_or_range",
+      "effectValue": 15
+    },
+    {
+      "id": "combo",
+      "name": "Slapstick Chain",
+      "description": "Extends combo duration for bonus rage multipliers.",
+      "baseCost": 100,
+      "costMultiplier": 1.58,
+      "maxLevel": 8,
+      "effectType": "combo_mult",
+      "effectValue": 0.2
     }
   ],
   "milestones": [
     {
       "id": "m1",
-      "name": "First Overcharge",
+      "name": "First Laugh",
       "targetValue": 100,
-      "rewardText": "Unlocks persistent laser beam trail graphics and +10% Shard output."
+      "rewardText": "Unlocks Rush-Hour Road stage and Road-Rage Driver archetype."
     },
     {
       "id": "m2",
-      "name": "Harmonic Cascade",
-      "targetValue": 750,
-      "rewardText": "Unlocks double-split prism detonations upon critical hits."
+      "name": "Prank Master",
+      "targetValue": 1000,
+      "rewardText": "Unlocks Corporate Office stage and Arrogant Boss archetype."
     },
     {
       "id": "m3",
-      "name": "Prism Convergence",
-      "targetValue": 3000,
-      "rewardText": "Auto-Emitters attack 50% faster."
-    },
-    {
-      "id": "m4",
-      "name": "Stellar Singularity",
-      "targetValue": 15000,
-      "rewardText": "Victory achieved! Unlocks Prestige Ascension Mode and infinite multipliers."
+      "name": "Karma Legend",
+      "targetValue": 5000,
+      "rewardText": "Unlocks New City Tour Prestige mode with permanent coin multiplier."
     }
   ]
 }
