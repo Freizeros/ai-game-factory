@@ -1,3 +1,4 @@
+// game/src/ui.ts
 import { PlayerState } from './types';
 import { balance, buyUpgrade, canBuyUpgrade, computeUpgradeCost, getUpgradeLevel } from './state';
 
