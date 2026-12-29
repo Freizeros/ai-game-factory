@@ -1,0 +1,59 @@
+name: 00 - Archive Current Game & Reset Slot
+
+on:
+  workflow_dispatch:
+    inputs:
+      archive_name:
+        description: "Archyvo aplanko pavadinimas (pvz. 01-prism-surge)"
+        required: true
+        default: "01-prism-surge"
+
+permissions:
+  contents: write
+
+jobs:
+  archive-and-reset:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Archive current game and clear active src slot
+        env:
+          RAW_NAME: ${{ inputs.archive_name }}
+        run: |
+          SAFE_NAME=$(echo "$RAW_NAME" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9._-]/-/g')
+          if [ -z "$SAFE_NAME" ]; then
+            SAFE_NAME="archived-game"
+          fi
+          TARGET="archive/$SAFE_NAME"
+          mkdir -p "$TARGET"
+
+          echo "Archyvuojama į $TARGET ..."
+          cp -r game/src "$TARGET/src"
+          [ -f game/index.html ] && cp game/index.html "$TARGET/index.html"
+          [ -f docs/GDD.md ] && cp docs/GDD.md "$TARGET/GDD.md"
+
+          # Išvalome senus .ts failus iš darbinio game/src (paliekame balance.json suderinamumui su simuliacija)
+          find game/src -type f -name "*.ts" -delete
+
+          cat << 'EOF' > game/src/main.ts
+          const root = document.getElementById('app') || document.body;
+          if (root) {
+            root.innerHTML = '<div style="color:#fff;font-family:sans-serif;text-align:center;padding:40px">Slot ready for next game</div>';
+          }
+          EOF
+
+      - name: Commit archive and reset
+        run: |
+          git config user.name "ai-game-factory[bot]"
+          git config user.email "ai-game-factory[bot]@users.noreply.github.com"
+          git add archive/ game/src/
+          if git diff --cached --quiet; then
+            echo "Nėra ką išsaugoti."
+            exit 0
+          fi
+          git commit -m "chore: archive game to archive/${{ inputs.archive_name }} and reset workspace"
+          git push origin main
