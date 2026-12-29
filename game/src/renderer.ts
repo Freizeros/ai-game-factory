@@ -261,9 +261,9 @@ export function renderGameScene(
   // Draw particle bursts & floating texts
   drawParticles(ctx);
 
-  // Safe top HUD banner (strictly bounded to y <= 56, never overlapping central game objects)
+  // --- Safe Top HUD Layout & Round Timer Progress Bar ---
   const isNarrow = width < 520;
-  const topBarY = Math.min(32, height * 0.04);
+  const topBarY = Math.min(28, height * 0.035);
   const maxWidth = Math.max(80, width - 24);
 
   ctx.textAlign = 'center';
@@ -271,50 +271,97 @@ export function renderGameScene(
 
   const safeShards = Number.isFinite(playerState.shards) ? Math.max(0, Math.floor(playerState.shards)) : 0;
 
-  // Currency label top center
+  // Crisp Shards Counter (Zero clipping, explicit maxWidth)
   ctx.fillStyle = '#38bdf8';
   ctx.font = `700 ${isNarrow ? 18 : 22}px system-ui, sans-serif`;
+  ctx.shadowColor = '#38bdf8';
+  ctx.shadowBlur = 8;
   ctx.fillText(`${safeShards} ${balance.currencyName}`, width / 2, topBarY, maxWidth);
+  ctx.shadowBlur = 0;
 
-  // Timer & Combo info below currency inside top safe margin
+  // Integrated Visual Progress Bar & Timer below currency
   if (running) {
     const remaining = Math.max(0, roundDurationMs - elapsed) / 1000;
+    const progress = Math.max(0, Math.min(1, elapsed / roundDurationMs)); // 0 (start) to 1 (end)
+
+    const barW = Math.min(220, width * 0.55);
+    const barH = 6;
+    const barX = (width - barW) / 2;
+    const barY = topBarY + 24;
+
+    // Track background
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
+    ctx.beginPath();
+    if (ctx.roundRect) {
+      ctx.roundRect(barX, barY, barW, barH, 3);
+    } else {
+      ctx.rect(barX, barY, barW, barH);
+    }
+    ctx.fill();
+
+    // Progress fill (shrinks or grows with time; let's fill with remaining time ratio)
+    const fillRatio = Math.max(0, Math.min(1, 1 - progress));
+    ctx.fillStyle = fillRatio > 0.25 ? '#34d399' : '#f87171';
+    ctx.shadowColor = fillRatio > 0.25 ? '#34d399' : '#f87171';
+    ctx.shadowBlur = 6;
+    ctx.beginPath();
+    if (ctx.roundRect) {
+      ctx.roundRect(barX, barY, barW * fillRatio, barH, 3);
+    } else {
+      ctx.rect(barX, barY, barW * fillRatio, barH);
+    }
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // Timer & Combo text below progress bar
     ctx.fillStyle = '#facc15';
-    ctx.font = `600 ${isNarrow ? 12 : 14}px system-ui, sans-serif`;
+    ctx.font = `600 ${isNarrow ? 11 : 13}px system-ui, sans-serif`;
     let subText = `TIME: ${remaining.toFixed(1)}s`;
     if (combo > 1) {
       subText += ` | COMBO x${comboMult.toFixed(1)}`;
     }
-    ctx.fillText(subText, width / 2, topBarY + 24, maxWidth);
+    ctx.fillText(subText, width / 2, barY + 10, maxWidth);
   } else {
     ctx.fillStyle = '#f87171';
-    ctx.font = `600 ${isNarrow ? 12 : 14}px system-ui, sans-serif`;
-    ctx.fillText('ROUND COMPLETE - HARVESTING SHOCKWAVE', width / 2, topBarY + 24, maxWidth);
+    ctx.font = `600 ${isNarrow ? 11 : 13}px system-ui, sans-serif`;
+    ctx.fillText('ROUND COMPLETE - HARVESTING SHOCKWAVE', width / 2, topBarY + 28, maxWidth);
   }
 
-  // Top-Right Upgrades / End Round Quick Button
-  const btnW = isNarrow ? 76 : 88;
-  const btnH = 28;
-  const btnX = width - btnW - 12;
-  const btnY = 12;
+  // --- High-Contrast Neon UPGRADES Button (Desktop & Mobile Touch Optimized) ---
+  const btnW = isNarrow ? 92 : 100;
+  const btnH = 36;
+  const btnX = width - btnW - 14;
+  const btnY = 14;
 
   ctx.save();
-  ctx.fillStyle = 'rgba(30, 41, 59, 0.9)';
+  // Vibrant glowing neon background fill
+  const btnGradient = ctx.createLinearGradient(btnX, btnY, btnX, btnY + btnH);
+  btnGradient.addColorStop(0, '#1e293b');
+  btnGradient.addColorStop(1, '#0f172a');
+  ctx.fillStyle = btnGradient;
+
   ctx.beginPath();
   if (ctx.roundRect) {
-    ctx.roundRect(btnX, btnY, btnW, btnH, 6);
+    ctx.roundRect(btnX, btnY, btnW, btnH, 8);
   } else {
     ctx.rect(btnX, btnY, btnW, btnH);
   }
   ctx.fill();
-  ctx.lineWidth = 1;
+
+  // High contrast glowing neon border
+  ctx.lineWidth = 2;
   ctx.strokeStyle = '#38bdf8';
+  ctx.shadowColor = '#38bdf8';
+  ctx.shadowBlur = 12;
   ctx.stroke();
 
-  ctx.fillStyle = '#38bdf8';
-  ctx.font = `700 ${isNarrow ? 11 : 12}px system-ui, sans-serif`;
+  // Button text
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = '#38bdf8';
+  ctx.shadowBlur = 6;
+  ctx.font = `700 ${isNarrow ? 12 : 13}px system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('UPGRADES', btnX + btnW / 2, btnY + btnH / 2, btnW);
+  ctx.fillText('⚡ UPGRADES', btnX + btnW / 2, btnY + btnH / 2, btnW);
   ctx.restore();
 }
