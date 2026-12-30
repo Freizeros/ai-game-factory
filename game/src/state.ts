@@ -3,7 +3,7 @@ import rawBalance from './balance.json';
 
 export const balance: BalanceConfig = rawBalance as BalanceConfig;
 
-const STORAGE_KEY = 'karma_world_pranks_save_v1';
+const STORAGE_KEY = 'karma_world_pranks_save_v2';
 
 export function createInitialState(): GameState {
   const initialUpgrades: Record<string, number> = {};
