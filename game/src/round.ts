@@ -20,6 +20,7 @@ export class RoundManager {
   ragePeak: number = 0;
   finaleTriggered: boolean = false;
   isComplete: boolean = false;
+  prestigeLevel: number = 0;
   
   // Upgrades stats
   clickPower: number = 1;
@@ -36,9 +37,15 @@ export class RoundManager {
   comboTimer: number = 0;
   earnedCoinsBase: number = balance.baseReward;
 
-  constructor(ownedUpgrades: Record<string, number>, archetype: 'road_rage' | 'corporate_boss' | 'annoying_tourist' = 'road_rage') {
+  constructor(ownedUpgrades: Record<string, number>, archetype: 'road_rage' | 'corporate_boss' | 'annoying_tourist' = 'road_rage', prestigeLevel: number = 0) {
     this.target = createTarget(archetype);
     this.roundDuration = balance.roundDurationSec;
+    this.prestigeLevel = prestigeLevel;
+
+    // Prestige gives a permanent coin multiplier (+50% per prestige level)
+    if (this.prestigeLevel > 0) {
+      this.rewardMult += this.prestigeLevel * 0.5;
+    }
 
     // Compute upgrades
     balance.upgrades.forEach(u => {
@@ -96,33 +103,26 @@ export class RoundManager {
 
     // Handle manual tap / click
     if (tapped) {
-      const dx = tapX - this.target.x;
-      const dy = tapY - this.target.y;
-      const distSq = dx * dx + dy * dy;
-      const hitRadius = (this.target.width / 2 + 40 + this.radiusRange);
+      this.comboCount++;
+      this.comboTimer = 2.5;
+      const isCrit = Math.random() < this.critChance;
+      const critMult = isCrit ? 3.0 : 1.0;
+      const comboBonus = 1 + (this.comboCount * 0.1 * this.comboMult);
+      const damage = Math.round(10 * this.clickPower * critMult * comboBonus);
 
-      if (distSq <= hitRadius * hitRadius || true) { // Always allow tap anywhere to trigger prank toward target
-        this.comboCount++;
-        this.comboTimer = 2.5;
-        const isCrit = Math.random() < this.critChance;
-        const critMult = isCrit ? 3.0 : 1.0;
-        const comboBonus = 1 + (this.comboCount * 0.1 * this.comboMult);
-        const damage = Math.round(10 * this.clickPower * critMult * comboBonus);
+      hitTarget(this.target, damage);
+      this.ragePeak = Math.max(this.ragePeak, this.target.rage);
 
-        hitTarget(this.target, damage);
-        this.ragePeak = Math.max(this.ragePeak, this.target.rage);
+      const prankTypes: Array<'hammer' | 'confetti' | 'horn' | 'megaphone'> = ['hammer', 'confetti', 'horn', 'megaphone'];
+      const chosenType = prankTypes[Math.floor(Math.random() * prankTypes.length)];
 
-        const prankTypes: Array<'hammer' | 'confetti' | 'horn' | 'megaphone'> = ['hammer', 'confetti', 'horn', 'megaphone'];
-        const chosenType = prankTypes[Math.floor(Math.random() * prankTypes.length)];
+      this.pranks.push(spawnPrank(tapX, tapY, this.target.x, this.target.y, chosenType, damage, isCrit));
+      spawnFloatingText(this.floatingTexts, isCrit ? `CRIT! +${damage}` : `+${damage}`, this.target.x, this.target.y - 70, isCrit ? '#ff3366' : '#ffcc00', isCrit ? 22 : 18);
 
-        this.pranks.push(spawnPrank(tapX, tapY, this.target.x, this.target.y, chosenType, damage, isCrit));
-        spawnFloatingText(this.floatingTexts, isCrit ? `CRIT! +${damage}` : `+${damage}`, this.target.x, this.target.y - 70, isCrit ? '#ff3366' : '#ffcc00', isCrit ? 22 : 18);
-
-        if (isCrit) {
-          playSound('confetti');
-        } else {
-          playSound('boing');
-        }
+      if (isCrit) {
+        playSound('confetti');
+      } else {
+        playSound('boing');
       }
     }
 
@@ -168,7 +168,7 @@ export class RoundManager {
       this.finaleTriggered = true;
       this.isComplete = true;
     } else if (this.timeRemaining <= 0) {
-      this.finaleTriggered = this.target.rage >= 80; // generous completion if high rage
+      this.finaleTriggered = this.target.rage >= 80;
       this.isComplete = true;
     }
   }
