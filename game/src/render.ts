@@ -1,7 +1,14 @@
 import { RoundManager } from './round';
 import { FloatingText } from './entities/prankster';
+import { renderParticles } from './particles';
+import { getScreenShakeOffset } from './screenShake';
 
 export function renderRound(ctx: CanvasRenderingContext2D, width: number, height: number, round: RoundManager): void {
+  // Screen shake offset
+  const shake = getScreenShakeOffset();
+  ctx.save();
+  ctx.translate(shake.x, shake.y);
+
   // 1. Background (retro pastel stage gradient)
   const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
   bgGrad.addColorStop(0, '#162447');
@@ -117,7 +124,10 @@ export function renderRound(ctx: CanvasRenderingContext2D, width: number, height
     ctx.restore();
   }
 
-  // 5. Floating Comic Texts
+  // 5. Particles (render before floating texts for layering)
+  renderParticles(ctx, round.particles);
+
+  // 6. Floating Comic Texts / Numbers
   for (const ft of round.floatingTexts) {
     ctx.save();
     ctx.globalAlpha = Math.max(0, ft.alpha);
@@ -131,8 +141,10 @@ export function renderRound(ctx: CanvasRenderingContext2D, width: number, height
     ctx.restore();
   }
 
-  // 6. Top Safe Margin HUD (y <= 56)
+  // 7. Top Safe Margin HUD (y <= 56)
   renderHUD(ctx, width, round);
+
+  ctx.restore(); // restore screen shake
 }
 
 function renderHUD(ctx: CanvasRenderingContext2D, width: number, round: RoundManager): void {

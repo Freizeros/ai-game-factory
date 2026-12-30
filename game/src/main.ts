@@ -3,6 +3,7 @@ import { createInputHandler } from './input';
 import { RoundManager } from './round';
 import { renderRound } from './render';
 import { UpgradeScreen } from './ui/upgradeScreen';
+import { playSound, initAudioOnGesture } from './audio';
 
 const root = document.getElementById('app') || document.body;
 
@@ -34,6 +35,15 @@ if (canvas && ctx) {
 
   const { input, cleanup: cleanupInput } = createInputHandler(canvas);
 
+  // Initialize audio on first user gesture
+  let audioInitialized = false;
+  const initAudio = () => {
+    if (!audioInitialized) {
+      initAudioOnGesture();
+      audioInitialized = true;
+    }
+  };
+
   type GameMode = 'upgrades' | 'round';
   let mode: GameMode = 'upgrades';
 
@@ -56,6 +66,7 @@ if (canvas && ctx) {
       saveState(state);
 
       if (result.action === 'start_round') {
+        initAudio();
         const archetypes: Array<'road_rage' | 'corporate_boss' | 'annoying_tourist'> = ['road_rage', 'corporate_boss', 'annoying_tourist'];
         const chosenArchetype = archetypes[Math.floor(Math.random() * archetypes.length)];
         roundManager = new RoundManager(state.ownedUpgrades, chosenArchetype, state.prestigeLevel);
@@ -95,6 +106,7 @@ if (canvas && ctx) {
         ctx.fillText('Click anywhere to return to Upgrades', displayW / 2, displayH / 2 + 65, displayW - 40);
 
         if (input.justClicked) {
+          initAudio();
           mode = 'upgrades';
           input.justClicked = false;
         }
@@ -104,6 +116,10 @@ if (canvas && ctx) {
     input.justClicked = false;
     requestAnimationFrame(gameLoop);
   };
+
+  // Initialize audio on first interaction
+  canvas.addEventListener('click', initAudio, { once: true });
+  canvas.addEventListener('touchstart', initAudio, { once: true, passive: true });
 
   requestAnimationFrame(gameLoop);
 

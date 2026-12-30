@@ -1,7 +1,10 @@
 import { balance } from './state';
 import { TargetEntity, createTarget, updateTarget, hitTarget } from './entities/target';
-import { PrankObject, spawnPrank, updatePranks, FloatingText, spawnFloatingText, updateFloatingTexts } from './entities/prankster';
+import { PrankObject, spawnPrank, updatePranks, FloatingText, updateFloatingTexts } from './entities/prankster';
 import { playSound } from './audio';
+import { spawnPrankImpactParticles, spawnFinaleParticles, Particle, updateParticles, renderParticles } from './particles';
+import { spawnDamageNumber, spawnCurrencyNumber, spawnRageNumber, spawnAutoPrankNumber, updateFloatingNumbers } from './ui/floatingNumbers';
+import { triggerScreenShake, updateScreenShake } from './screenShake';
 
 export interface RoundResult {
   currencyEarned: number;
@@ -15,6 +18,7 @@ export class RoundManager {
   target: TargetEntity;
   pranks: PrankObject[] = [];
   floatingTexts: FloatingText[] = [];
+  particles: Particle[] = [];
   timeRemaining: number;
   roundDuration: number;
   ragePeak: number = 0;
@@ -36,6 +40,7 @@ export class RoundManager {
   comboCount: number = 0;
   comboTimer: number = 0;
   earnedCoinsBase: number = balance.baseReward;
+  lastRageForTick: number = 0;
 
   constructor(ownedUpgrades: Record<string, number>, archetype: 'road_rage' | 'corporate_boss' | 'annoying_tourist' = 'road_rage', prestigeLevel: number = 0) {
     this.target = createTarget(archetype);
@@ -101,6 +106,12 @@ export class RoundManager {
     this.target.x = canvasWidth / 2;
     this.target.y = canvasHeight / 2 - 20;
 
+    // Rage meter tick sound (every 10 rage points)
+    if (this.target.rage >= this.lastRageForTick + 10) {
+      this.lastRageForTick = Math.floor(this.target.rage / 10) * 10;
+      playSound('rageTick');
+    }
+
     // Handle manual tap / click
     if (tapped) {
       this.comboCount++;
@@ -117,12 +128,18 @@ export class RoundManager {
       const chosenType = prankTypes[Math.floor(Math.random() * prankTypes.length)];
 
       this.pranks.push(spawnPrank(tapX, tapY, this.target.x, this.target.y, chosenType, damage, isCrit));
-      spawnFloatingText(this.floatingTexts, isCrit ? `CRIT! +${damage}` : `+${damage}`, this.target.x, this.target.y - 70, isCrit ? '#ff3366' : '#ffcc00', isCrit ? 22 : 18);
+      
+      // Particles on impact
+      spawnPrankImpactParticles(this.particles, this.target.x, this.target.y - 20, isCrit ? 20 : 12, isCrit);
+      
+      // Floating numbers
+      spawnDamageNumber(this.floatingTexts, this.target.x, this.target.y - 70, damage, isCrit);
+      spawnRageNumber(this.floatingTexts, this.target.x, this.target.y - 40, damage);
 
       if (isCrit) {
         playSound('confetti');
       } else {
-        playSound('boing');
+        playSound('tapPrank');
       }
     }
 
@@ -143,8 +160,12 @@ export class RoundManager {
       this.pranks.push(spawnPrank(startX, startY, this.target.x, this.target.y, 'horn', damage, isCrit));
       hitTarget(this.target, damage);
       this.ragePeak = Math.max(this.ragePeak, this.target.rage);
-      spawnFloatingText(this.floatingTexts, `Auto! +${damage}`, this.target.x + (Math.random() * 60 - 30), this.target.y - 40, '#33ccff', 16);
-      playSound('honk');
+      
+      // Particles for auto prank
+      spawnPrankImpactParticles(this.particles, this.target.x, this.target.y - 20, isCrit ? 15 : 8, isCrit);
+      
+      spawnAutoPrankNumber(this.floatingTexts, this.target.x, this.target.y - 30, damage);
+      playSound('autoPrank');
     }
 
     // Auto pulse wave
@@ -155,21 +176,34 @@ export class RoundManager {
         const pulseDamage = Math.round(this.autoPulse * 15);
         hitTarget(this.target, pulseDamage);
         this.ragePeak = Math.max(this.ragePeak, this.target.rage);
-        spawnFloatingText(this.floatingTexts, `SIREN WAVE! +${pulseDamage}`, this.target.x, this.target.y - 100, '#ff9900', 20);
+        spawnRageNumber(this.floatingTexts, this.target.x, this.target.y - 100, pulseDamage);
+        spawnPrankImpactParticles(this.particles, this.target.x, this.target.y - 50, 25, true);
         playSound('slide');
       }
     }
 
     this.pranks = updatePranks(this.pranks, dt);
     updateFloatingTexts(this.floatingTexts, dt);
+    updateFloatingNumbers(this.floatingTexts, dt);
+    updateParticles(this.particles, dt);
+    updateScreenShake(dt);
 
     // Check win condition (Rage 100%) or time out
     if (this.target.rage >= this.target.maxRage) {
       this.finaleTriggered = true;
       this.isComplete = true;
+      // Finale effects
+      spawnFinaleParticles(this.particles, this.target.x, this.target.y - 50, 70);
+      triggerScreenShake(7, 0.12);
+      playSound('finale');
     } else if (this.timeRemaining <= 0) {
       this.finaleTriggered = this.target.rage >= 80;
       this.isComplete = true;
+      if (this.finaleTriggered) {
+        spawnFinaleParticles(this.particles, this.target.x, this.target.y - 50, 50);
+        triggerScreenShake(5, 0.1);
+        playSound('finale');
+      }
     }
   }
 
