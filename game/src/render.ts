@@ -3,6 +3,7 @@ import { FloatingText } from './entities/prankster';
 import { renderParticles } from './particles';
 import { getScreenShakeOffset } from './screenShake';
 import { renderHUD } from './ui/hud';
+import { renderSceneArt } from './sceneArt';
 
 export function renderRound(ctx: CanvasRenderingContext2D, width: number, height: number, round: RoundManager, prestigeLevel: number = 0): void {
   // Screen shake offset
@@ -10,17 +11,8 @@ export function renderRound(ctx: CanvasRenderingContext2D, width: number, height
   ctx.save();
   ctx.translate(shake.x, shake.y);
 
-  // 1. Background (retro pastel stage gradient)
-  const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
-  bgGrad.addColorStop(0, '#162447');
-  bgGrad.addColorStop(0.5, '#1f4068');
-  bgGrad.addColorStop(1, '#1a1a2e');
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, width, height);
-
-  // Stage floor / backdrop accents
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
-  ctx.fillRect(0, height * 0.65, width, height * 0.35);
+  // 1. Cartoon Neighborhood Background & Stage Art
+  renderSceneArt(ctx, width, height, performance.now() * 0.001);
 
   const target = round.target;
 
