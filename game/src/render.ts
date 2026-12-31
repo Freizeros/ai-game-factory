@@ -4,6 +4,7 @@ import { renderParticles } from './particles';
 import { getScreenShakeOffset } from './screenShake';
 import { renderHUD } from './ui/hud';
 import { renderSceneArt } from './sceneArt';
+import { renderCharacter } from './characterArt';
 
 export function renderRound(ctx: CanvasRenderingContext2D, width: number, height: number, round: RoundManager, prestigeLevel: number = 0): void {
   // Screen shake offset
@@ -16,58 +17,8 @@ export function renderRound(ctx: CanvasRenderingContext2D, width: number, height
 
   const target = round.target;
 
-  // 2. Target Character (Cartoon squash & stretch)
-  ctx.save();
-  ctx.translate(target.x, target.y);
-  ctx.scale(target.squashX, target.squashY);
-
-  // Shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.3)';
-  ctx.beginPath();
-  ctx.ellipse(0, target.height / 2 + 10, target.width * 0.4, 12, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Body suit / torso
-  ctx.fillStyle = target.archetype === 'corporate_boss' ? '#e43f5a' : target.archetype === 'annoying_tourist' ? '#e8a87c' : '#e28743';
-  ctx.beginPath();
-  ctx.roundRect(-target.width / 2, -target.height / 2 + 30, target.width, target.height - 40, 20);
-  ctx.fill();
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = '#fff';
-  ctx.stroke();
-
-  // Head
-  ctx.fillStyle = '#ffdbac';
-  ctx.beginPath();
-  ctx.arc(0, -target.height / 2 + 25, 45, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Angry Eyes & Eyebrows
-  ctx.fillStyle = '#222';
-  ctx.beginPath();
-  ctx.arc(-15, -target.height / 2 + 20, 6, 0, Math.PI * 2);
-  ctx.arc(15, -target.height / 2 + 20, 6, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Angry angled eyebrows
-  ctx.strokeStyle = '#222';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(-28, -target.height / 2 + 8);
-  ctx.lineTo(-5, -target.height / 2 + 22);
-  ctx.moveTo(28, -target.height / 2 + 8);
-  ctx.lineTo(5, -target.height / 2 + 22);
-  ctx.stroke();
-
-  // Frustrated Mouth
-  ctx.strokeStyle = '#222';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.arc(0, -target.height / 2 + 45, 14, Math.PI, 0, false);
-  ctx.stroke();
-
-  ctx.restore();
+  // 2. Expressive Cartoon Target Character with Rage Art & Animations
+  renderCharacter(ctx, target, performance.now() * 0.001);
 
   // 3. Speech Bubble / Joke Quote (Clamped width)
   const bubbleMaxWidth = Math.min(width - 40, 320);
@@ -76,7 +27,7 @@ export function renderRound(ctx: CanvasRenderingContext2D, width: number, height
   const bubbleW = Math.min(bubbleMaxWidth, textMetrics.width + 30);
   const bubbleH = 36;
   const bubbleX = target.x - bubbleW / 2;
-  const bubbleY = target.y - target.height / 2 - 65;
+  const bubbleY = target.y - target.height / 2 - 75;
 
   ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
   ctx.beginPath();
