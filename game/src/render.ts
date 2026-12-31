@@ -2,8 +2,9 @@ import { RoundManager } from './round';
 import { FloatingText } from './entities/prankster';
 import { renderParticles } from './particles';
 import { getScreenShakeOffset } from './screenShake';
+import { renderHUD } from './ui/hud';
 
-export function renderRound(ctx: CanvasRenderingContext2D, width: number, height: number, round: RoundManager): void {
+export function renderRound(ctx: CanvasRenderingContext2D, width: number, height: number, round: RoundManager, prestigeLevel: number = 0): void {
   // Screen shake offset
   const shake = getScreenShakeOffset();
   ctx.save();
@@ -141,64 +142,8 @@ export function renderRound(ctx: CanvasRenderingContext2D, width: number, height
     ctx.restore();
   }
 
-  // 7. Top Safe Margin HUD (y <= 56)
-  renderHUD(ctx, width, round);
+  // 7. Top Safe Margin HUD
+  renderHUD(ctx, width, round, prestigeLevel);
 
   ctx.restore(); // restore screen shake
-}
-
-function renderHUD(ctx: CanvasRenderingContext2D, width: number, round: RoundManager): void {
-  // Top safe area background bar
-  ctx.fillStyle = 'rgba(26, 26, 46, 0.85)';
-  ctx.fillRect(0, 0, width, 56);
-
-  // Timer
-  ctx.font = 'bold 16px sans-serif';
-  ctx.fillStyle = '#fff';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  const mins = Math.floor(round.timeRemaining / 60);
-  const secs = Math.floor(round.timeRemaining % 60);
-  const timeStr = `⏱️ ${mins}:${secs < 10 ? '0' : ''}${secs}`;
-  ctx.fillText(timeStr, 20, 28, 120);
-
-  // Cartoon Rage Meter (Center-Top)
-  const barWidth = Math.min(width * 0.45, 260);
-  const barHeight = 22;
-  const barX = width / 2 - barWidth / 2;
-  const barY = 17;
-
-  ctx.fillStyle = '#162447';
-  ctx.beginPath();
-  ctx.roundRect(barX, barY, barWidth, barHeight, 11);
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = '#e43f5a';
-  ctx.stroke();
-
-  const fillRatio = Math.min(1, round.target.rage / round.target.maxRage);
-  const fillW = Math.max(0, (barWidth - 4) * fillRatio);
-  if (fillW > 0) {
-    const rageGrad = ctx.createLinearGradient(barX, barY, barX + barWidth, barY);
-    rageGrad.addColorStop(0, '#ffcc00');
-    rageGrad.addColorStop(1, '#e43f5a');
-    ctx.fillStyle = rageGrad;
-    ctx.beginPath();
-    ctx.roundRect(barX + 2, barY + 2, fillW, barHeight - 4, 9);
-    ctx.fill();
-  }
-
-  ctx.font = 'bold 12px sans-serif';
-  ctx.fillStyle = '#fff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(`RAGE: ${Math.round(round.target.rage)}%`, width / 2, barY + barHeight / 2, barWidth);
-
-  // Combo Badge (Right)
-  if (round.comboCount > 1) {
-    ctx.font = 'bold 14px sans-serif';
-    ctx.fillStyle = '#ffcc00';
-    ctx.textAlign = 'right';
-    ctx.fillText(`🔥 ${round.comboCount}x COMBO`, width - 20, 28, 120);
-  }
 }
