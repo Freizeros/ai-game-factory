@@ -2,7 +2,9 @@ import { loadState, saveState, balance } from './state';
 import { createInputHandler } from './input';
 import { RoundManager } from './round';
 import { renderRound } from './render';
+import { TitleScreen } from './ui/titleScreen';
 import { UpgradeScreen } from './ui/upgradeScreen';
+import { RoundSummaryScreen, RoundSummaryData } from './ui/roundSummary';
 import { playSound, initAudioOnGesture } from './audio';
 
 const root = document.getElementById('app') || document.body;
@@ -44,13 +46,26 @@ if (canvas && ctx) {
     }
   };
 
-  type GameMode = 'upgrades' | 'round';
-  let mode: GameMode = 'upgrades';
+  type GameMode = 'title' | 'upgrades' | 'round' | 'summary';
+  let mode: GameMode = 'title';
 
-  let upgradeScreen = new UpgradeScreen();
+  const titleScreen = new TitleScreen();
+  const upgradeScreen = new UpgradeScreen();
+  const roundSummaryScreen = new RoundSummaryScreen();
+  
   let roundManager: RoundManager | null = null;
+  let currentRoundSummaryData: RoundSummaryData | null = null;
+  let upgradesSnapshotBeforeRound: Record<string, number> = {};
 
   let lastTime = performance.now();
+
+  // Keyboard Accessibility (Enter/Space triggers action)
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      initAudio();
+      input.justClicked = true;
+    }
+  });
 
   const gameLoop = (time: number) => {
     const dt = Math.min((time - lastTime) / 1000, 0.1);
@@ -61,12 +76,23 @@ if (canvas && ctx) {
 
     ctx.clearRect(0, 0, displayW, displayH);
 
-    if (mode === 'upgrades') {
+    if (mode === 'title') {
+      const result = titleScreen.updateAndRender(ctx, displayW, displayH, state, input.justClicked, input.x, input.y);
+      if (result.action === 'start_round') {
+        initAudio();
+        upgradesSnapshotBeforeRound = { ...state.ownedUpgrades };
+        const archetypes: Array<'road_rage' | 'corporate_boss' | 'annoying_tourist'> = ['road_rage', 'corporate_boss', 'annoying_tourist'];
+        const chosenArchetype = archetypes[Math.floor(Math.random() * archetypes.length)];
+        roundManager = new RoundManager(state.ownedUpgrades, chosenArchetype, state.prestigeLevel);
+        mode = 'round';
+      }
+    } else if (mode === 'upgrades') {
       const result = upgradeScreen.updateAndRender(ctx, displayW, displayH, state, input.justClicked, input.x, input.y);
       saveState(state);
 
       if (result.action === 'start_round') {
         initAudio();
+        upgradesSnapshotBeforeRound = { ...state.ownedUpgrades };
         const archetypes: Array<'road_rage' | 'corporate_boss' | 'annoying_tourist'> = ['road_rage', 'corporate_boss', 'annoying_tourist'];
         const chosenArchetype = archetypes[Math.floor(Math.random() * archetypes.length)];
         roundManager = new RoundManager(state.ownedUpgrades, chosenArchetype, state.prestigeLevel);
@@ -74,7 +100,7 @@ if (canvas && ctx) {
       }
     } else if (mode === 'round' && roundManager) {
       roundManager.update(dt, input.justClicked, input.x, input.y, displayW, displayH);
-      renderRound(ctx, displayW, displayH, roundManager);
+      renderRound(ctx, displayW, displayH, roundManager, state.prestigeLevel);
 
       if (roundManager.isComplete) {
         const roundRes = roundManager.getResult();
@@ -86,30 +112,31 @@ if (canvas && ctx) {
         }
         saveState(state);
 
-        // Draw round end overlay / summary
-        ctx.fillStyle = 'rgba(0,0,0,0.85)';
-        ctx.fillRect(0, 0, displayW, displayH);
+        // Track actual upgrades unlocked this round dynamically
+        const upgradesUnlockedThisRound: Array<{ name: string; level: number }> = [];
+        balance.upgrades.forEach(u => {
+          const beforeLvl = upgradesSnapshotBeforeRound[u.id] || 0;
+          const currentLvl = state.ownedUpgrades[u.id] || 0;
+          if (currentLvl > beforeLvl) {
+            upgradesUnlockedThisRound.push({ name: u.name, level: currentLvl });
+          }
+        });
 
-        ctx.font = 'bold 24px sans-serif';
-        ctx.fillStyle = roundRes.finaleTriggered ? '#ffcc00' : '#e43f5a';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(roundRes.finaleTriggered ? '🎉 FINALE UNLOCKED! 🎉' : 'ROUND FINISHED', displayW / 2, displayH / 2 - 70, displayW - 40);
+        currentRoundSummaryData = {
+          currencyEarned: roundRes.currencyEarned,
+          ragePeak: roundRes.ragePeak,
+          timeSurvived: roundRes.timeElapsed,
+          roundDuration: roundRes.duration,
+          finaleTriggered: roundRes.finaleTriggered,
+          upgradesUnlockedThisRound
+        };
 
-        ctx.font = '16px sans-serif';
-        ctx.fillStyle = '#fff';
-        ctx.fillText(`Earned: +${roundRes.currencyEarned} ${balance.currencyName}`, displayW / 2, displayH / 2 - 25, displayW - 40);
-        ctx.fillText(`Peak Rage: ${Math.round(roundRes.ragePeak)}%`, displayW / 2, displayH / 2 + 10, displayW - 40);
-
-        ctx.font = 'bold 14px sans-serif';
-        ctx.fillStyle = '#ffcc00';
-        ctx.fillText('Click anywhere to return to Upgrades', displayW / 2, displayH / 2 + 65, displayW - 40);
-
-        if (input.justClicked) {
-          initAudio();
-          mode = 'upgrades';
-          input.justClicked = false;
-        }
+        mode = 'summary';
+      }
+    } else if (mode === 'summary' && currentRoundSummaryData) {
+      const result = roundSummaryScreen.updateAndRender(ctx, displayW, displayH, currentRoundSummaryData, input.justClicked, input.x, input.y);
+      if (result.action === 'continue') {
+        mode = 'upgrades';
       }
     }
 
