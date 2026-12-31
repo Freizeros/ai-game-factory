@@ -52,7 +52,7 @@ export function renderRound(ctx: CanvasRenderingContext2D, width: number, height
   ctx.textBaseline = 'middle';
   ctx.fillText(target.speechBubble, target.x, bubbleY + bubbleH / 2, bubbleW - 16);
 
-  // 4. Pranks Flying / Animating
+  // 4. Flying Prank Props along Arcs with Comic Icons (Airhorn, Pie, Banana Peel, Rubber Chicken, Whoopee Cushion)
   for (const p of round.pranks) {
     ctx.save();
     ctx.translate(p.x, p.y);
@@ -71,15 +71,16 @@ export function renderRound(ctx: CanvasRenderingContext2D, width: number, height
   // 5. Particles (render before floating texts for layering)
   renderParticles(ctx, round.particles);
 
-  // 6. Floating Comic Texts / Numbers
+  // 6. Spiky Comic-Book Starburst Pop-ups & Floating Text Numbers
   for (const ft of round.floatingTexts) {
     ctx.save();
     ctx.globalAlpha = Math.max(0, ft.alpha);
     ctx.font = `bold ${ft.size}px sans-serif`;
     ctx.fillStyle = ft.color;
     ctx.strokeStyle = '#000';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 4;
     ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     ctx.strokeText(ft.text, ft.x, ft.y, 250);
     ctx.fillText(ft.text, ft.x, ft.y, 250);
     ctx.restore();
