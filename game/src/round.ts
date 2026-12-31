@@ -2,8 +2,8 @@ import { balance } from './state';
 import { TargetEntity, createTarget, updateTarget, hitTarget } from './entities/target';
 import { PrankObject, spawnPrank, updatePranks, FloatingText, updateFloatingTexts } from './entities/prankster';
 import { playSound } from './audio';
-import { spawnPrankImpactParticles, spawnFinaleParticles, Particle, updateParticles, renderParticles } from './particles';
-import { spawnDamageNumber, spawnCurrencyNumber, spawnRageNumber, spawnAutoPrankNumber, updateFloatingNumbers } from './ui/floatingNumbers';
+import { spawnPrankImpactParticles, spawnFinaleParticles, Particle, updateParticles } from './particles';
+import { spawnDamageNumber, spawnRageNumber, spawnAutoPrankNumber } from './ui/floatingNumbers';
 import { triggerScreenShake, updateScreenShake } from './screenShake';
 
 export interface RoundResult {
@@ -87,14 +87,17 @@ export class RoundManager {
     this.timeRemaining = this.roundDuration;
   }
 
+  // Public getter to satisfy rule: NEVER access .prototype on RoundManager instance
+  getPrestigeMultiplier(): number {
+    return 1 + this.prestigeLevel * 0.5;
+  }
+
   update(dt: number, tapped: boolean, tapX: number, tapY: number, canvasWidth: number, canvasHeight: number): void {
     if (this.isComplete) return;
 
-    // Clamp dt
     dt = Math.min(dt, 0.1);
     this.timeRemaining = Math.max(0, this.timeRemaining - dt);
 
-    // Combo timer
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
       if (this.comboTimer <= 0) {
@@ -106,13 +109,11 @@ export class RoundManager {
     this.target.x = canvasWidth / 2;
     this.target.y = canvasHeight / 2 - 20;
 
-    // Rage meter tick sound (every 10 rage points)
     if (this.target.rage >= this.lastRageForTick + 10) {
       this.lastRageForTick = Math.floor(this.target.rage / 10) * 10;
       playSound('rageTick');
     }
 
-    // Handle manual tap / click
     if (tapped) {
       this.comboCount++;
       this.comboTimer = 2.5;
@@ -128,11 +129,7 @@ export class RoundManager {
       const chosenType = prankTypes[Math.floor(Math.random() * prankTypes.length)];
 
       this.pranks.push(spawnPrank(tapX, tapY, this.target.x, this.target.y, chosenType, damage, isCrit));
-      
-      // Particles on impact
       spawnPrankImpactParticles(this.particles, this.target.x, this.target.y - 20, isCrit ? 20 : 12, isCrit);
-      
-      // Floating numbers
       spawnDamageNumber(this.floatingTexts, this.target.x, this.target.y - 70, damage, isCrit);
       spawnRageNumber(this.floatingTexts, this.target.x, this.target.y - 40, damage);
 
@@ -143,7 +140,6 @@ export class RoundManager {
       }
     }
 
-    // Auto-prankster spawns
     this.spawnTimer += dt;
     const spawnInterval = 1 / Math.max(0.2, this.spawnRate);
     if (this.spawnTimer >= spawnInterval) {
@@ -161,14 +157,11 @@ export class RoundManager {
       hitTarget(this.target, damage);
       this.ragePeak = Math.max(this.ragePeak, this.target.rage);
       
-      // Particles for auto prank
       spawnPrankImpactParticles(this.particles, this.target.x, this.target.y - 20, isCrit ? 15 : 8, isCrit);
-      
       spawnAutoPrankNumber(this.floatingTexts, this.target.x, this.target.y - 30, damage);
       playSound('autoPrank');
     }
 
-    // Auto pulse wave
     if (this.autoPulse > 0) {
       this.pulseTimer += dt;
       if (this.pulseTimer >= 3.0) {
@@ -184,15 +177,12 @@ export class RoundManager {
 
     this.pranks = updatePranks(this.pranks, dt);
     updateFloatingTexts(this.floatingTexts, dt);
-    updateFloatingNumbers(this.floatingTexts, dt);
     updateParticles(this.particles, dt);
     updateScreenShake(dt);
 
-    // Check win condition (Rage 100%) or time out
     if (this.target.rage >= this.target.maxRage) {
       this.finaleTriggered = true;
       this.isComplete = true;
-      // Finale effects
       spawnFinaleParticles(this.particles, this.target.x, this.target.y - 50, 70);
       triggerScreenShake(7, 0.12);
       playSound('finale');
