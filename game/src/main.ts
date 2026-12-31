@@ -8,7 +8,7 @@ import { RoundSummaryScreen, RoundSummaryData } from './ui/roundSummary';
 import { VictoryScreen } from './ui/victoryScreen';
 import { PrestigeDialog } from './ui/prestigeDialog';
 import { applyPrestige } from './upgrades';
-import { playSound, initAudioOnGesture } from './audio';
+import { initAudioOnGesture } from './audio';
 
 const root = document.getElementById('app') || document.body;
 
@@ -64,14 +64,6 @@ if (canvas && ctx) {
 
   let lastTime = performance.now();
 
-  // Keyboard Accessibility (Enter/Space triggers action)
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      initAudio();
-      input.justClicked = true;
-    }
-  });
-
   const startNewRound = () => {
     initAudio();
     upgradesSnapshotBeforeRound = { ...state.ownedUpgrades };
@@ -80,6 +72,30 @@ if (canvas && ctx) {
     roundManager = new RoundManager(state.ownedUpgrades, chosenArchetype, state.prestigeLevel);
     mode = 'round';
   };
+
+  // Keyboard Accessibility (Enter/Space triggers current screen action)
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Enter' || e.code === 'Space' || e.key === ' ') {
+      e.preventDefault();
+      initAudio();
+      if (mode === 'title') {
+        startNewRound();
+      } else if (mode === 'upgrades') {
+        startNewRound();
+      } else if (mode === 'summary') {
+        const targetCurrency = balance.targetWinCurrency * Math.max(1, state.prestigeLevel + 1);
+        if (state.currency >= targetCurrency && !victoryTriggeredThisPrestige) {
+          victoryTriggeredThisPrestige = true;
+          mode = 'victory';
+        } else {
+          mode = 'upgrades';
+        }
+      } else if (mode === 'victory') {
+        startNewRound();
+      }
+    }
+  };
+  window.addEventListener('keydown', onKeyDown);
 
   const gameLoop = (time: number) => {
     const dt = Math.min((time - lastTime) / 1000, 0.1);
@@ -116,7 +132,6 @@ if (canvas && ctx) {
         }
         saveState(state);
 
-        // Track actual upgrades unlocked this round dynamically
         const upgradesUnlockedThisRound: Array<{ name: string; level: number }> = [];
         balance.upgrades.forEach(u => {
           const beforeLvl = upgradesSnapshotBeforeRound[u.id] || 0;
@@ -140,7 +155,6 @@ if (canvas && ctx) {
     } else if (mode === 'summary' && currentRoundSummaryData) {
       const result = roundSummaryScreen.updateAndRender(ctx, displayW, displayH, currentRoundSummaryData, input.justClicked, input.x, input.y);
       if (result.action === 'continue') {
-        // Check if victory condition met (e.g. 5000 Karma Coins or currency target) and not yet triggered this prestige
         const targetCurrency = balance.targetWinCurrency * Math.max(1, state.prestigeLevel + 1);
         if (state.currency >= targetCurrency && !victoryTriggeredThisPrestige) {
           victoryTriggeredThisPrestige = true;
@@ -182,5 +196,6 @@ if (canvas && ctx) {
 
   window.addEventListener('beforeunload', () => {
     cleanupInput();
+    window.removeEventListener('keydown', onKeyDown);
   });
 }

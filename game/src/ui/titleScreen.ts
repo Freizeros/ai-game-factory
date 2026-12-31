@@ -10,15 +10,6 @@ export interface TitleScreenResult {
 export class TitleScreen {
   startBtn = { x: 0, y: 0, width: 240, height: 50 };
 
-  constructor() {
-    // Setup keyboard listener for Enter/Space accessibility
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        // Handled via external trigger or focus state
-      }
-    });
-  }
-
   updateAndRender(
     ctx: CanvasRenderingContext2D,
     width: number,
