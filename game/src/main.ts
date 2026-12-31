@@ -5,6 +5,9 @@ import { renderRound } from './render';
 import { TitleScreen } from './ui/titleScreen';
 import { UpgradeScreen } from './ui/upgradeScreen';
 import { RoundSummaryScreen, RoundSummaryData } from './ui/roundSummary';
+import { VictoryScreen } from './ui/victoryScreen';
+import { PrestigeDialog } from './ui/prestigeDialog';
+import { applyPrestige } from './upgrades';
 import { playSound, initAudioOnGesture } from './audio';
 
 const root = document.getElementById('app') || document.body;
@@ -37,7 +40,6 @@ if (canvas && ctx) {
 
   const { input, cleanup: cleanupInput } = createInputHandler(canvas);
 
-  // Initialize audio on first user gesture
   let audioInitialized = false;
   const initAudio = () => {
     if (!audioInitialized) {
@@ -46,16 +48,19 @@ if (canvas && ctx) {
     }
   };
 
-  type GameMode = 'title' | 'upgrades' | 'round' | 'summary';
+  type GameMode = 'title' | 'upgrades' | 'round' | 'summary' | 'victory' | 'prestige_dialog';
   let mode: GameMode = 'title';
 
   const titleScreen = new TitleScreen();
   const upgradeScreen = new UpgradeScreen();
   const roundSummaryScreen = new RoundSummaryScreen();
+  const victoryScreen = new VictoryScreen();
+  const prestigeDialog = new PrestigeDialog();
   
   let roundManager: RoundManager | null = null;
   let currentRoundSummaryData: RoundSummaryData | null = null;
   let upgradesSnapshotBeforeRound: Record<string, number> = {};
+  let victoryTriggeredThisPrestige = false;
 
   let lastTime = performance.now();
 
@@ -66,6 +71,15 @@ if (canvas && ctx) {
       input.justClicked = true;
     }
   });
+
+  const startNewRound = () => {
+    initAudio();
+    upgradesSnapshotBeforeRound = { ...state.ownedUpgrades };
+    const archetypes: Array<'road_rage' | 'corporate_boss' | 'annoying_tourist'> = ['road_rage', 'corporate_boss', 'annoying_tourist'];
+    const chosenArchetype = archetypes[Math.floor(Math.random() * archetypes.length)];
+    roundManager = new RoundManager(state.ownedUpgrades, chosenArchetype, state.prestigeLevel);
+    mode = 'round';
+  };
 
   const gameLoop = (time: number) => {
     const dt = Math.min((time - lastTime) / 1000, 0.1);
@@ -79,24 +93,14 @@ if (canvas && ctx) {
     if (mode === 'title') {
       const result = titleScreen.updateAndRender(ctx, displayW, displayH, state, input.justClicked, input.x, input.y);
       if (result.action === 'start_round') {
-        initAudio();
-        upgradesSnapshotBeforeRound = { ...state.ownedUpgrades };
-        const archetypes: Array<'road_rage' | 'corporate_boss' | 'annoying_tourist'> = ['road_rage', 'corporate_boss', 'annoying_tourist'];
-        const chosenArchetype = archetypes[Math.floor(Math.random() * archetypes.length)];
-        roundManager = new RoundManager(state.ownedUpgrades, chosenArchetype, state.prestigeLevel);
-        mode = 'round';
+        startNewRound();
       }
     } else if (mode === 'upgrades') {
       const result = upgradeScreen.updateAndRender(ctx, displayW, displayH, state, input.justClicked, input.x, input.y);
       saveState(state);
 
       if (result.action === 'start_round') {
-        initAudio();
-        upgradesSnapshotBeforeRound = { ...state.ownedUpgrades };
-        const archetypes: Array<'road_rage' | 'corporate_boss' | 'annoying_tourist'> = ['road_rage', 'corporate_boss', 'annoying_tourist'];
-        const chosenArchetype = archetypes[Math.floor(Math.random() * archetypes.length)];
-        roundManager = new RoundManager(state.ownedUpgrades, chosenArchetype, state.prestigeLevel);
-        mode = 'round';
+        startNewRound();
       }
     } else if (mode === 'round' && roundManager) {
       roundManager.update(dt, input.justClicked, input.x, input.y, displayW, displayH);
@@ -136,7 +140,34 @@ if (canvas && ctx) {
     } else if (mode === 'summary' && currentRoundSummaryData) {
       const result = roundSummaryScreen.updateAndRender(ctx, displayW, displayH, currentRoundSummaryData, input.justClicked, input.x, input.y);
       if (result.action === 'continue') {
+        // Check if victory condition met (e.g. 5000 Karma Coins or currency target) and not yet triggered this prestige
+        const targetCurrency = balance.targetWinCurrency * Math.max(1, state.prestigeLevel + 1);
+        if (state.currency >= targetCurrency && !victoryTriggeredThisPrestige) {
+          victoryTriggeredThisPrestige = true;
+          mode = 'victory';
+        } else {
+          mode = 'upgrades';
+        }
+      }
+    } else if (mode === 'victory') {
+      const result = victoryScreen.updateAndRender(ctx, displayW, displayH, state, input.justClicked, input.x, input.y, dt);
+      if (result.action === 'next_round') {
+        startNewRound();
+      } else if (result.action === 'upgrade_screen') {
         mode = 'upgrades';
+      } else if (result.action === 'prestige_dialog') {
+        prestigeDialog.reset();
+        mode = 'prestige_dialog';
+      }
+    } else if (mode === 'prestige_dialog') {
+      const result = prestigeDialog.updateAndRender(ctx, displayW, displayH, state, input.justClicked, input.x, input.y);
+      if (result.action === 'confirmed') {
+        applyPrestige(state);
+        victoryTriggeredThisPrestige = false;
+        saveState(state);
+        mode = 'title';
+      } else if (result.action === 'cancel') {
+        mode = 'victory';
       }
     }
 
@@ -144,7 +175,6 @@ if (canvas && ctx) {
     requestAnimationFrame(gameLoop);
   };
 
-  // Initialize audio on first interaction
   canvas.addEventListener('click', initAudio, { once: true });
   canvas.addEventListener('touchstart', initAudio, { once: true, passive: true });
 
