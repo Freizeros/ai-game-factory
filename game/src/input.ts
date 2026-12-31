@@ -15,68 +15,52 @@ export function createInputHandler(canvas: HTMLCanvasElement): { input: InputSta
 
   const getCanvasCoords = (clientX: number, clientY: number) => {
     const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
+    const scaleX = canvas.width / (rect.width * window.devicePixelRatio);
+    const scaleY = canvas.height / (rect.height * window.devicePixelRatio);
     return {
-      x: (clientX - rect.left) * scaleX,
-      y: (clientY - rect.top) * scaleY
+      x: (clientX - rect.left) * (canvas.width / window.devicePixelRatio) / rect.width,
+      y: (clientY - rect.top) * (canvas.height / window.devicePixelRatio) / rect.height
     };
   };
 
-  const onMouseDown = (e: MouseEvent) => {
+  const onPointerDown = (e: PointerEvent) => {
     const pos = getCanvasCoords(e.clientX, e.clientY);
     input.isDown = true;
     input.justClicked = true;
     input.x = pos.x;
     input.y = pos.y;
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
   };
 
-  const onMouseMove = (e: MouseEvent) => {
+  const onPointerMove = (e: PointerEvent) => {
     const pos = getCanvasCoords(e.clientX, e.clientY);
     input.x = pos.x;
     input.y = pos.y;
   };
 
-  const onMouseUp = () => {
+  const onPointerUp = (e: PointerEvent) => {
     input.isDown = false;
-  };
-
-  const onTouchStart = (e: TouchEvent) => {
-    if (e.touches.length > 0) {
-      const pos = getCanvasCoords(e.touches[0].clientX, e.touches[0].clientY);
-      input.isDown = true;
-      input.justClicked = true;
-      input.x = pos.x;
-      input.y = pos.y;
+    try {
+      canvas.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
     }
   };
 
-  const onTouchMove = (e: TouchEvent) => {
-    if (e.touches.length > 0) {
-      const pos = getCanvasCoords(e.touches[0].clientX, e.touches[0].clientY);
-      input.x = pos.x;
-      input.y = pos.y;
-    }
-  };
-
-  const onTouchEnd = () => {
-    input.isDown = false;
-  };
-
-  canvas.addEventListener('mousedown', onMouseDown);
-  window.addEventListener('mousemove', onMouseMove);
-  window.addEventListener('mouseup', onMouseUp);
-  canvas.addEventListener('touchstart', onTouchStart, { passive: true });
-  window.addEventListener('touchmove', onTouchMove, { passive: true });
-  window.addEventListener('touchend', onTouchEnd);
+  canvas.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerUp);
 
   const cleanup = () => {
-    canvas.removeEventListener('mousedown', onMouseDown);
-    window.removeEventListener('mousemove', onMouseMove);
-    window.removeEventListener('mouseup', onMouseUp);
-    canvas.removeEventListener('touchstart', onTouchStart);
-    window.removeEventListener('touchmove', onTouchMove);
-    window.removeEventListener('touchend', onTouchEnd);
+    canvas.removeEventListener('pointerdown', onPointerDown);
+    window.removeEventListener('pointermove', onPointerMove);
+    window.removeEventListener('pointerup', onPointerUp);
+    window.removeEventListener('pointercancel', onPointerUp);
   };
 
   return { input, cleanup };

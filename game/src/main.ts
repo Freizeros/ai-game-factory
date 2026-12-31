@@ -33,7 +33,7 @@ if (canvas && ctx) {
     const rect = parent.getBoundingClientRect();
     canvas.width = rect.width * window.devicePixelRatio;
     canvas.height = rect.height * window.devicePixelRatio;
-    ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+    ctx.setTransform(window.devicePixelRatio, 0, 0, window.devicePixelRatio, 0, 0);
   };
   resizeCanvas();
   window.addEventListener('resize', resizeCanvas);
@@ -189,8 +189,7 @@ if (canvas && ctx) {
     requestAnimationFrame(gameLoop);
   };
 
-  canvas.addEventListener('click', initAudio, { once: true });
-  canvas.addEventListener('touchstart', initAudio, { once: true, passive: true });
+  canvas.addEventListener('pointerdown', initAudio, { once: true });
 
   requestAnimationFrame(gameLoop);
 
