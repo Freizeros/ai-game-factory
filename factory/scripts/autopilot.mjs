@@ -25,9 +25,9 @@ const ARTIFACTS_DIR = path.join(FACTORY_DIR, 'qa-artifacts');
 
 const CHECK_ONLY = process.argv.includes('--check-only');
 const EVENT_NAME = process.env.EVENT_NAME || 'workflow_dispatch';
-const MARATHON_HOURS = Math.max(0, Math.min(48, Number(process.env.MARATHON_HOURS || 0)));
+const MARATHON_HOURS = Math.max(0, Math.min(72, Number(process.env.MARATHON_HOURS || 0)));
 const MAX_CYCLES = Math.max(1, Math.min(8, Number(process.env.MAX_CYCLES || 2)));
-const MAX_TOTAL_PRS = Math.max(2, Math.min(20, Number(process.env.MAX_TOTAL_PRS || 10)));
+const MAX_TOTAL_PRS = Math.max(2, Math.min(30, Number(process.env.MAX_TOTAL_PRS || 10)));
 const ENABLE_POLISH_INPUT = String(process.env.ENABLE_POLISH || 'true').toLowerCase() === 'true';
 const TARGET_VISION_INPUT = Math.max(7, Math.min(10, Number(process.env.TARGET_VISION_SCORE || 9)));
 
@@ -37,11 +37,18 @@ const RATE_LIMIT_WAIT_MS = 90000;
 const MAX_RATE_LIMIT_WAITS = 2;
 const MARATHON_LABEL = 'autopilot:marathon';
 
-const POLISH_PILLARS = [
+const POLISH_PILLARS_V1 = [
   'Gameplay Feel & Juice: tactile click/hit feedback, crisp combo momentum, satisfying visual progression as upgrades level up',
   'Mobile 9:16 & Desktop 16:9 HUD Clarity: spacious layout, sharp number formatting, zero text clipping or overlap, clear round timer and progress bar',
   'Audio & Player Controls: richer Web Audio API synth variety (upgrade/milestone/crit/round-end tones), visible Mute toggle button, and smooth Pause or Quick-Restart UX',
   'Round-End Excitement & Replayability: unmistakable upgrade affordability highlights, rewarding milestone banners, and strong Prestige / next-round motivation'
+];
+
+const POLISH_PILLARS_V2 = [
+  'Dollhouse Cross-Section & Character Art: richer cartoon room furniture, clear stairs/doors, expressive Karen & Prankster animations, and hiding spot details',
+  'Stealth Readability & Trap Telegraphing: crisp vision cone, noise rings, next-room thought bubble, glowing armed-trap glint, and unmistakable hiding affordances',
+  'Slapstick Comedy Juice & Audio: 120ms hit-stop, comic starbursts (SPLAT!/HONK!/KARMA!), Prankster "Jim look" camera beat, Karma Live Stream chat reactions, and Web Audio comedy SFX with Mute button',
+  'Mobile 9:16 & Desktop 16:9 UX Polish: spacious top HUD, clean 4-slot inventory bar, To-Do checklist clarity, responsive Psst! distraction button, and zero text/button clipping'
 ];
 
 const MIME_TYPES = {
@@ -101,7 +108,19 @@ function readTextIfExists(relPath, maxChars = 12000) {
   return fs.readFileSync(full, 'utf8').slice(0, maxChars);
 }
 
-// ==================== MARATHON STATE (Valdymo kortelė per GitHub Issue) ====================
+function readGdd() {
+  const master = readTextIfExists('docs/MASTER_GDD.md', 12000);
+  if (master.trim()) {
+    return { text: master, path: 'docs/MASTER_GDD.md', isV2: true };
+  }
+  const legacy = readTextIfExists('docs/GDD.md', 12000);
+  if (legacy.trim()) {
+    return { text: legacy, path: 'docs/GDD.md', isV2: false };
+  }
+  return { text: '', path: '', isV2: false };
+}
+
+// ==================== MARATHON STATE ====================
 
 function parseMarathonState(issue) {
   const body = String(issue?.body || '');
@@ -213,9 +232,9 @@ async function runGateCheckOnly() {
     return;
   }
 
-  if (state.consecutiveFailRuns >= 3) {
-    console.log('[Gate] 3 nesėkmingos serijos iš eilės -> užbaigiama saugikliu.');
-    await finishMarathon(issue.number, state, 'Sustabdyta saugikliu po 3 nesėkmingų serijų iš eilės');
+  if (state.consecutiveFailRuns >= 4) {
+    console.log('[Gate] 4 nesėkmingos serijos iš eilės -> užbaigiama saugikliu.');
+    await finishMarathon(issue.number, state, 'Sustabdyta saugikliu po 4 nesėkmingų serijų iš eilės');
     setOutput('should_run', 'false');
     return;
   }
@@ -224,7 +243,7 @@ async function runGateCheckOnly() {
   setOutput('should_run', 'true');
 }
 
-// ==================== GAME FILES & QA HELPERS ====================
+// ==================== GAME FILES & FOCUSED CONTEXT ====================
 
 function collectGameSrcFiles() {
   const result = {};
@@ -257,6 +276,53 @@ function summarizeExports(srcFiles) {
     lines.push(`- ${filePath}: ${names.length ? names.join(', ') : '(no named exports)'}`);
   }
   return lines.join('\n');
+}
+
+function extractMentionedPaths(text) {
+  const found = new Set();
+  const str = String(text || '');
+  for (const m of str.matchAll(/(?:game\/)?(src\/[a-zA-Z0-9._/-]+\.(?:ts|json|css))/g)) {
+    found.add(`game/${m[1]}`);
+  }
+  return [...found];
+}
+
+function selectRelevantFiles(issue, srcFiles, feedback) {
+  const ordered = [];
+  const addIfExists = (p) => {
+    if (srcFiles[p] && !ordered.includes(p)) ordered.push(p);
+  };
+
+  for (const p of extractMentionedPaths(feedback)) addIfExists(p);
+  for (const p of extractMentionedPaths(`${issue.title}\n${issue.body || ''}`)) addIfExists(p);
+  addIfExists('game/src/types.ts');
+
+  if (ordered.length === 0) {
+    addIfExists('game/src/main.ts');
+    addIfExists('game/src/render.ts');
+    addIfExists('game/src/input.ts');
+  }
+
+  const MAX_FULL_CHARS = 28000;
+  const fullFiles = {};
+  const otherFiles = {};
+  let usedChars = 0;
+
+  for (const p of ordered) {
+    const content = srcFiles[p];
+    if (usedChars + content.length <= MAX_FULL_CHARS || Object.keys(fullFiles).length === 0) {
+      fullFiles[p] = content;
+      usedChars += content.length;
+    }
+  }
+
+  for (const [p, content] of Object.entries(srcFiles)) {
+    if (!fullFiles[p]) {
+      otherFiles[p] = content;
+    }
+  }
+
+  return { fullFiles, otherExports: summarizeExports(otherFiles) };
 }
 
 function parseBuilderOutput(rawText) {
@@ -439,21 +505,24 @@ async function testViewport(browser, baseUrl, cfg) {
     if ((await startBtn.count()) > 0) {
       await startBtn.click({ timeout: 8000 }).catch(() => {});
     } else {
+      await page.mouse.click(cfg.width * 0.5, cfg.height * 0.8);
+      await page.waitForTimeout(200);
       await page.mouse.click(cfg.width * 0.5, cfg.height * 0.55);
+      await page.keyboard.press('Enter').catch(() => {});
     }
-    await page.waitForTimeout(450);
+    await page.waitForTimeout(500);
 
     const tapPoints = [
-      [0.5, 0.5],
-      [0.35, 0.45],
-      [0.65, 0.45],
-      [0.5, 0.35],
-      [0.42, 0.6],
-      [0.58, 0.55]
+      [0.3, 0.45],
+      [0.7, 0.45],
+      [0.3, 0.7],
+      [0.7, 0.7],
+      [0.5, 0.55],
+      [0.5, 0.85]
     ];
     for (const [rx, ry] of tapPoints) {
       await page.mouse.click(cfg.width * rx, cfg.height * ry);
-      await page.waitForTimeout(180);
+      await page.waitForTimeout(220);
     }
     await page.waitForTimeout(450);
 
@@ -503,18 +572,22 @@ async function testViewport(browser, baseUrl, cfg) {
   return { name: cfg.name, label: cfg.label, consoleErrors, pageErrors, failedRequests, crashError, renderCheck, activeShot };
 }
 
-async function callVisionWithRetry(desktopShot, mobileShot) {
+async function callVisionWithRetry(desktopShot, mobileShot, isV2) {
   const images = [
     { mimeType: 'image/png', base64: fs.readFileSync(desktopShot).toString('base64') },
     { mimeType: 'image/png', base64: fs.readFileSync(mobileShot).toString('base64') }
   ];
 
+  const genreHint = isV2
+    ? '2D cartoon dollhouse stealth-prank HTML5 Canvas game (inspired by Neighbours from Hell, with rooms, stairs, hiding spots, HUD, and inventory)'
+    : 'minimalist procedural HTML5 Canvas game';
+
   const opts = {
     role: 'vision',
-    system: `You are a strict QA Visual Auditor for minimalist procedural HTML5 Canvas games.
+    system: `You are a strict QA Visual Auditor for a ${genreHint}.
 Image 1 is Desktop 16:9 (1280x720). Image 2 is Mobile 9:16 Portrait (390x844).
 Flag ONLY real defects as blockers: blank/broken screen, text overlapping unreadable, buttons/panels clipped outside left/right/bottom edges, terrible contrast.
-Minimalist procedural geometric graphics are intentional and good. Return ONLY valid JSON.`,
+Stylized 2D procedural cartoon graphics are intentional and good. Return ONLY valid JSON.`,
     prompt: `Inspect Image 1 (16:9) and Image 2 (9:16). Return JSON:
 {
   "verdict": "PASS" or "FAIL",
@@ -555,19 +628,21 @@ Minimalist procedural geometric graphics are intentional and good. Return ONLY v
   }
 }
 
-async function runLocalQaAndVision() {
+async function runLocalQaAndVision(isV2) {
   fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
   const { chromium } = await import('playwright');
 
-  let simReport = { ok: true, summary: 'Praleista', blockers: [] };
-  try {
-    runCmd('node', ['scripts/sim-balance.mjs'], FACTORY_DIR);
-    const simPath = path.join(ARTIFACTS_DIR, 'sim-report.json');
-    if (fs.existsSync(simPath)) {
-      simReport = JSON.parse(fs.readFileSync(simPath, 'utf8'));
+  let simReport = { ok: true, summary: isV2 ? '2.0 Stealth-Prank režimas (Playwright QA)' : 'Praleista', blockers: [] };
+  if (!isV2) {
+    try {
+      runCmd('node', ['scripts/sim-balance.mjs'], FACTORY_DIR);
+      const simPath = path.join(ARTIFACTS_DIR, 'sim-report.json');
+      if (fs.existsSync(simPath)) {
+        simReport = JSON.parse(fs.readFileSync(simPath, 'utf8'));
+      }
+    } catch (err) {
+      simReport = { ok: false, summary: 'Simuliacijos skripto klaida', blockers: [String(err.message || err).slice(0, 300)] };
     }
-  } catch (err) {
-    simReport = { ok: false, summary: 'Simuliacijos skripto klaida', blockers: [String(err.message || err).slice(0, 300)] };
   }
 
   const { server, url } = await startStaticServer(DIST_DIR);
@@ -626,7 +701,7 @@ async function runLocalQaAndVision() {
   let vision = { status: 'SKIPPED', provider: 'none', verdict: 'SKIPPED', score: null, blockers: [], minors: [], summary: '' };
 
   if (blockers.length === 0 && desktopShot && mobileShot && fs.existsSync(desktopShot) && fs.existsSync(mobileShot)) {
-    vision = await callVisionWithRetry(desktopShot, mobileShot);
+    vision = await callVisionWithRetry(desktopShot, mobileShot, isV2);
     if (vision.status === 'RAN' && vision.verdict === 'FAIL') {
       const vb = Array.isArray(vision.blockers) ? vision.blockers.filter(Boolean) : [];
       blockers.push(...(vb.length ? vb : ['Vision DI grąžino FAIL']).map((b) => `[Vision DI] ${b}`));
@@ -652,12 +727,14 @@ async function listOpenTaskIssues() {
 
 function pickNextIssueFromList(issues) {
   const hasLabel = (issue, name) => (issue.labels || []).some((l) => l.name === name);
-  const eligible = issues.filter((i) => !hasLabel(i, 'status:blocked') && !hasLabel(i, 'status:in-review'));
+  const eligible = issues.filter((i) => !hasLabel(i, 'status:blocked') && !hasLabel(i, 'status:in-review') && !hasLabel(i, 'status:split'));
   return eligible.find((i) => hasLabel(i, 'status:ready')) || eligible[0] || null;
 }
 
-async function callBuilder({ issue, gdd, srcFiles, feedback }) {
-  const filesBlock = Object.entries(srcFiles)
+async function callBuilder({ issue, gddInfo, srcFiles, feedback }) {
+  const { fullFiles, otherExports } = selectRelevantFiles(issue, srcFiles, feedback);
+
+  const filesBlock = Object.entries(fullFiles)
     .map(([p, content]) => `--- FILE: ${p} ---\n${content}`)
     .join('\n\n');
 
@@ -671,9 +748,9 @@ Strict rules:
 2. Output ONLY the files you actually create or modify. NEVER repeat unchanged files.
 3. Zero external dependencies or assets: pure TypeScript, HTML5 Canvas 2D, and Web Audio API.
 4. TypeScript strict mode is ON (strict, noUnusedLocals, noUnusedParameters). "tsc --noEmit && vite build" MUST pass with zero errors.
-5. Preserve all existing working gameplay while cleanly implementing the task.
-6. Responsive 16:9 desktop AND 9:16 mobile (390x844) guarantee: NEVER let HUD text, score labels, panels, cards, or buttons overlap gameplay elements or clip outside edges. Keep top HUD strictly in the top safe margin (y <= 56) away from central game circles/targets, clamp panel widths to Math.min(width - 24, maxPanelWidth), and always pass maxWidth to ctx.fillText(text, x, y, maxWidth).
-7. Browser stability & Web Audio safety: ALWAYS wrap Web Audio API creation/playback in try/catch, reuse a single AudioContext, clamp dt to [0, 0.1], sanitize all array lengths, cap active particles <= 120 and floating texts <= 40.
+5. Always use ctx.textAlign (NEVER ctx.textAlignment). Keep new modules clean and modular (<320 lines each).
+6. Responsive 16:9 desktop AND 9:16 mobile (390x844) guarantee: NEVER let HUD text, inventory, panels, or buttons overlap or clip outside viewport edges. Clamp widths to Math.min(width - 24, maxPanelWidth), use >=48px touch targets, and pass maxWidth to ctx.fillText(text, x, y, maxWidth).
+7. Browser stability & Web Audio safety: ALWAYS wrap Web Audio API calls in try/catch, reuse a single AudioContext, clamp dt to [0, 0.1], cap active particles <= 120 and floating texts <= 40.
 8. OUTPUT FORMAT (plain text, NOT JSON, NO markdown code fences inside file blocks):
 SUMMARY: Short 1-2 sentence summary of changes
 ===FILE: game/src/example.ts===
@@ -683,11 +760,14 @@ SUMMARY: Short 1-2 sentence summary of changes
   const prompt = `ISSUE #${issue.number}: ${issue.title}
 ${issue.body || ''}
 
-GDD EXCERPT (docs/GDD.md):
-${gdd.slice(0, 4500)}
+GDD (${gddInfo.path}):
+${gddInfo.text.slice(0, 4500)}
 
-CURRENT FILES IN game/src/:
-${filesBlock}${feedbackBlock}
+FOCUSED FULL FILES IN game/src/:
+${filesBlock}
+
+OTHER EXISTING FILES IN game/src/ (exports summary — import freely, do NOT rewrite unless needed):
+${otherExports || '(none)'}${feedbackBlock}
 
 Respond strictly using SUMMARY: and ===FILE: path=== ... ===END_FILE=== blocks for ONLY the files you create or modify.`;
 
@@ -747,7 +827,107 @@ Set verdict to "APPROVED" when blockers is empty.`;
   });
 }
 
-async function proposePolishTask({ gdd, srcFiles, qa, completedTitles, pillarIndex }) {
+async function tryAutoSplitIssue({ issue, feedback, srcFiles }) {
+  const labels = (issue.labels || []).map((l) => l.name);
+  if (labels.includes('ai-split') || /^\[Auto-Bugfix\]/i.test(issue.title)) {
+    return null;
+  }
+
+  console.log(`[Auto-Splitter] Bandoma automatiškai padalinti užduotį #${issue.number} į 2 mažesnes...`);
+  try {
+    const res = await callAI({
+      role: 'builder',
+      expectJson: true,
+      maxTokens: 1800,
+      temperature: 0.2,
+      timeoutMs: 40000,
+      system: `You are a Technical Producer rescuing a failed game-dev task by splitting it into 2 smaller, independent, sequential sub-tasks (each modifying at most 1-2 files in game/src/).
+Sub-task 1 must leave the project compiling cleanly ("tsc --noEmit && vite build") on its own.
+Incorporate explicit notes to avoid the previous failure reason.
+Return ONLY valid JSON.`,
+      prompt: `FAILED ISSUE #${issue.number}: ${issue.title}
+${String(issue.body || '').slice(0, 2200)}
+
+LAST FAILURE REASON:
+${String(feedback || '').slice(0, 1200)}
+
+EXISTING FILES IN game/src/:
+${Object.keys(srcFiles).join(', ')}
+
+Return JSON:
+{
+  "canSplit": true,
+  "tasks": [
+    {
+      "title": "[Split 1/2] ...",
+      "goal": "Exact smaller scope (1-2 files)",
+      "files": ["game/src/fileA.ts"],
+      "acceptanceCriteria": ["tsc --noEmit && vite build passes", "verifiable check"],
+      "fixNotes": "How to avoid the previous error"
+    },
+    {
+      "title": "[Split 2/2] ...",
+      "goal": "Remaining scope wired cleanly into the game (1-2 files)",
+      "files": ["game/src/fileB.ts", "game/src/main.ts"],
+      "acceptanceCriteria": ["tsc --noEmit && vite build passes", "verifiable check"],
+      "fixNotes": "How to avoid the previous error"
+    }
+  ]
+}`
+    });
+
+    const tasks = Array.isArray(res?.json?.tasks) ? res.json.tasks.slice(0, 2) : [];
+    if (!res?.json?.canSplit || tasks.length < 2) {
+      return null;
+    }
+
+    const createdNumbers = [];
+    for (let i = 0; i < tasks.length; i += 1) {
+      const t = tasks[i];
+      const files = Array.isArray(t.files) && t.files.length ? t.files : ['game/src/main.ts'];
+      const criteria = Array.isArray(t.acceptanceCriteria) ? t.acceptanceCriteria : ['npm run build passes'];
+      const body = [
+        `**Automatiškai padalinta iš #${issue.number}**`,
+        '',
+        '### Tikslas',
+        t.goal || issue.title,
+        '',
+        '### Failai, kuriuos galima keisti (tik `game/src/`)',
+        ...files.map((f) => `- \`${f}\``),
+        '',
+        '### Priėmimo kriterijai',
+        ...criteria.map((c) => `- [ ] ${c}`),
+        '',
+        '### Klaidų prevencija (iš ankstesnio bandymo)',
+        t.fixNotes || 'Keep edits small (1-2 files), preserve existing exports, pass tsc --noEmit && vite build.'
+      ].join('\n');
+
+      const child = await createIssue({
+        title: String(t.title || `[Split ${i + 1}/2] ${issue.title}`).slice(0, 120),
+        body,
+        labels: ['ai-task', 'ai-split', i === 0 ? 'status:ready' : 'status:queued']
+      });
+      createdNumbers.push(child.number);
+    }
+
+    await ghRequest(`/issues/${issue.number}`, {
+      method: 'PATCH',
+      body: { state: 'closed', labels: ['ai-task', 'status:split'] }
+    });
+    await commentOnIssue(
+      issue.number,
+      `✂️ **Auto-Splitter:** Užduotis po ${MAX_ATTEMPTS_PER_CYCLE} bandymų buvo per didelė arba įstrigo, todėl automatiškai padalinta į mažesnes užduotis: #${createdNumbers.join(', #')}.\n\nPaskutinė klaida:\n\`\`\`\n${String(feedback || '').slice(0, 900)}\n\`\`\``
+    );
+
+    console.log(`[Auto-Splitter] ✅ #${issue.number} padalinta į #${createdNumbers.join(' ir #')}.`);
+    return { createdNumbers };
+  } catch (err) {
+    console.warn(`[Auto-Splitter] Nepavyko padalinti: ${err.message}`);
+    return null;
+  }
+}
+
+async function proposePolishTask({ gddInfo, srcFiles, qa, completedTitles, pillarIndex }) {
   if (!qa.desktopShot || !qa.mobileShot) {
     return { shouldPolish: false };
   }
@@ -756,22 +936,27 @@ async function proposePolishTask({ gdd, srcFiles, qa, completedTitles, pillarInd
     { mimeType: 'image/png', base64: fs.readFileSync(qa.mobileShot).toString('base64') }
   ];
 
-  const focusPillar = POLISH_PILLARS[pillarIndex % POLISH_PILLARS.length];
+  const pillars = gddInfo.isV2 ? POLISH_PILLARS_V2 : POLISH_PILLARS_V1;
+  const focusPillar = pillars[pillarIndex % pillars.length];
   const fileNames = Object.keys(srcFiles).join(', ');
+  const gameType = gddInfo.isV2
+    ? '2D cartoon dollhouse stealth-prank game (Neighbours from Hell + Worms + The Office style)'
+    : 'HTML5 Active Short Incremental game';
+
   const res = await callAI({
     role: 'vision',
     images,
-    system: `You are a Lead Game Producer inspecting a playable HTML5 Active Short Incremental game (16:9 desktop & 9:16 mobile screenshots) to design ONE focused, tangible upgrade that makes the game feel publish-ready for itch.io and CrazyGames.
-Stay strictly within 1-2 files in game/src/. Do NOT break balance.json or invent bloated menus.
-Only set "shouldPolish": false if ALL four pillars (gameplay feel, HUD/mobile polish, audio/mute/controls, replayability) are already clearly complete and visual quality is >= 9/10.
+    system: `You are a Lead Game Producer inspecting a playable ${gameType} (16:9 desktop & 9:16 mobile screenshots) to design ONE focused, tangible upgrade that makes the game funnier, clearer, and more polished.
+Stay strictly within 1-2 files in game/src/. Do NOT invent bloated menus or break existing working controls.
+Only set "shouldPolish": false if ALL four pillars are already clearly complete and visual quality is >= 9/10.
 Return ONLY valid JSON.`,
     prompt: `Current Vision score: ${qa.vision.score ?? 'unknown'}/10
 Current Vision notes: ${(qa.vision.minors || []).join('; ') || qa.vision.summary}
 PRIORITY FOCUS PILLAR FOR THIS CYCLE: ${focusPillar}
 Existing files: ${fileNames}
 Already completed polish tasks (DO NOT REPEAT): ${completedTitles.join('; ') || 'none'}
-GDD excerpt:
-${gdd.slice(0, 3500)}
+GDD excerpt (${gddInfo.path}):
+${gddInfo.text.slice(0, 3500)}
 
 Return JSON:
 {
@@ -811,7 +996,7 @@ async function mergePullRequestSafe(prNumber, title, branchName) {
   await ghRequest(`/git/refs/heads/${branchName}`, { method: 'DELETE' }).catch(() => {});
 }
 
-async function executeCycle({ issue, gdd, isPolish, baselineVisionScore }) {
+async function executeCycle({ issue, gddInfo, isPolish, baselineVisionScore }) {
   syncToOriginMain();
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12);
   const branchName = `autopilot/issue-${issue.number}-${stamp}`;
@@ -832,7 +1017,7 @@ async function executeCycle({ issue, gdd, isPolish, baselineVisionScore }) {
     console.log(`\n[Autopilot] Užduotis #${issue.number} — bandymas ${attempt}/${MAX_ATTEMPTS_PER_CYCLE}`);
     rollbackWorkspace();
 
-    const builderRes = await callBuilder({ issue, gdd, srcFiles: baseSrcFiles, feedback });
+    const builderRes = await callBuilder({ issue, gddInfo, srcFiles: baseSrcFiles, feedback });
     builderInfo = `${builderRes.provider}/${builderRes.model}`;
     const plan = parseBuilderOutput(builderRes.text);
     lastSummary = plan.summary || 'Atnaujintas žaidimo kodas';
@@ -876,26 +1061,24 @@ async function executeCycle({ issue, gdd, isPolish, baselineVisionScore }) {
       continue;
     }
 
-    console.log('[Autopilot QA] Vykdoma 200 sesijų simuliacija + Playwright (16:9/9:16) + Vision DI...');
-    lastQa = await runLocalQaAndVision();
+    console.log('[Autopilot QA] Vykdoma Playwright (16:9/9:16) + Vision DI patikra...');
+    lastQa = await runLocalQaAndVision(gddInfo.isV2);
 
     if (!lastQa.ok) {
       console.warn(`[Autopilot QA] Nepraėjo: ${lastQa.blockers.join(' | ')}`);
-      feedback = `PLAYWRIGHT / VISION / SIM QA FAILED (FIX ALL VISUAL & RUNTIME DEFECTS):\n- ${lastQa.blockers.join('\n- ')}`;
+      feedback = `PLAYWRIGHT / VISION QA FAILED (FIX ALL VISUAL & RUNTIME DEFECTS):\n- ${lastQa.blockers.join('\n- ')}`;
       continue;
     }
 
     if (lastQa.vision.status !== 'RAN') {
-      console.warn('[Autopilot QA] Vision DI buvo nepasiekiamas net po pakartojimo — automatinis Merge praleidžiamas.');
-      feedback = 'Vision DI momentarily unavailable for final verification.';
-      continue;
-    }
-
-    const newScore = Number(lastQa.vision.score || 0);
-    if (isPolish && baselineVisionScore && newScore < baselineVisionScore) {
-      console.warn(`[Autopilot Regresija] Naujas balas (${newScore}) žemesnis nei bazinis (${baselineVisionScore}).`);
-      feedback = `VISUAL REGRESSION DETECTED: Vision score dropped from ${baselineVisionScore}/10 to ${newScore}/10 (${lastQa.vision.summary}). Improve layout clarity and visual quality.`;
-      continue;
+      console.warn('[Autopilot QA] Vision DI buvo nepasiekiamas — leidžiamas Merge remiantis švariu Build + Playwright (0 klaidų).');
+    } else {
+      const newScore = Number(lastQa.vision.score || 0);
+      if (isPolish && baselineVisionScore && newScore < baselineVisionScore) {
+        console.warn(`[Autopilot Regresija] Naujas balas (${newScore}) žemesnis nei bazinis (${baselineVisionScore}).`);
+        feedback = `VISUAL REGRESSION DETECTED: Vision score dropped from ${baselineVisionScore}/10 to ${newScore}/10 (${lastQa.vision.summary}). Improve layout clarity and visual quality.`;
+        continue;
+      }
     }
 
     passedAll = true;
@@ -905,16 +1088,26 @@ async function executeCycle({ issue, gdd, isPolish, baselineVisionScore }) {
   if (!passedAll) {
     rollbackWorkspace();
     syncToOriginMain();
+
+    const splitRes = await tryAutoSplitIssue({ issue, feedback, srcFiles: baseSrcFiles });
+    if (splitRes) {
+      return { merged: false, split: true, createdNumbers: splitRes.createdNumbers, issue };
+    }
+
     await setIssueLabels(issue.number, ['ai-task', 'status:blocked']);
     await commentOnIssue(
       issue.number,
       `🛑 **Autopilotas sustabdė užduotį po ${MAX_ATTEMPTS_PER_CYCLE} bandymų (atliktas rollback).**\n\nPaskutinė priežastis:\n\`\`\`\n${feedback.slice(0, 1800)}\n\`\`\``
     );
-    return { merged: false, issue, reason: feedback.slice(0, 180) };
+    return { merged: false, split: false, issue, reason: feedback.slice(0, 180) };
   }
 
   runCmd('git', ['commit', '-m', `${isPolish ? 'polish' : 'feat'}(issue-${issue.number}): ${issue.title.slice(0, 56)}`]);
   runCmd('git', ['push', '-u', 'origin', branchName]);
+
+  const visionText = lastQa.vision.status === 'RAN'
+    ? `✅ **${lastQa.vision.verdict} (${lastQa.vision.score}/10)** — ${lastQa.vision.summary}`
+    : '⏭️ Vision DI praleistas (laikinai nepasiekiamas, bet Playwright 0 klaidų)';
 
   const prBody = [
     `Closes #${issue.number}`,
@@ -922,12 +1115,12 @@ async function executeCycle({ issue, gdd, isPolish, baselineVisionScore }) {
     `## 🤖 Autopiloto atlikti pakeitimai`,
     lastSummary,
     '',
-    `## ✅ Praėję visi 4 kokybės filtrai`,
+    `## ✅ Praėję kokybės filtrai`,
     `- **Programuotojas ↔ Recenzentas:** \`${builderInfo}\` ↔ \`${reviewerInfo}\` (${attemptsUsed}/${MAX_ATTEMPTS_PER_CYCLE} band.)`,
     `- **Build (\`tsc --noEmit && vite build\`):** ✅ Praėjo`,
-    `- **200 sesijų simuliacija:** ✅ ${lastQa.simReport.summary}`,
+    `- **Simuliacija / Režimas:** ✅ ${lastQa.simReport.summary}`,
     `- **Playwright (16:9 & 9:16):** ✅ 0 klaidų`,
-    `- **Vision DI (\`${lastQa.vision.provider}\`):** ✅ **${lastQa.vision.verdict} (${lastQa.vision.score}/10)** — ${lastQa.vision.summary}`
+    `- **Vision DI (\`${lastQa.vision.provider}\`):** ${visionText}`
   ].join('\n');
 
   const pr = await createPullRequest({
@@ -944,10 +1137,11 @@ async function executeCycle({ issue, gdd, isPolish, baselineVisionScore }) {
   });
 
   syncToOriginMain();
-  console.log(`[Autopilot] ✅ PR #${pr.number} sėkmingai sujungtas į main (Vision: ${lastQa.vision.score}/10).`);
+  console.log(`[Autopilot] ✅ PR #${pr.number} sėkmingai sujungtas į main (Vision: ${lastQa.vision.score ?? '-'}/10).`);
 
   return {
     merged: true,
+    split: false,
     issue,
     prNumber: pr.number,
     visionScore: Number(lastQa.vision.score || 0),
@@ -968,17 +1162,18 @@ async function main() {
 
   await ensureLabel('ai-task', '1d76db', 'Užduotis DI programuotojui');
   await ensureLabel('ai-polish', 'a2eeef', 'Automatinis tobulinimas');
+  await ensureLabel('ai-split', 'c5def5', 'Automatiškai padalinta mažesnė užduotis');
   await ensureLabel('status:ready', '0e8a16', 'Paruošta vykdymui');
+  await ensureLabel('status:queued', 'ededed', 'Laukia eilėje');
   await ensureLabel('status:done', '0075ca', 'Užbaigta ir sujungta');
+  await ensureLabel('status:split', '5319e7', 'Automatiškai padalinta į mažesnes');
   await ensureLabel('status:blocked', 'd93f0b', 'Sustabdyta po 3 bandymų');
   await ensureLabel(MARATHON_LABEL, '7057ff', 'Aktyvus intervalinis Autopiloto maratonas');
 
-  // Nustatome ar dirbame Maratono režimu, ar vienkartiniu paleidimu
   let marathonIssue = await findActiveMarathonIssue();
   let marathonState = marathonIssue ? parseMarathonState(marathonIssue) : null;
 
   if (EVENT_NAME === 'workflow_dispatch' && MARATHON_HOURS > 0) {
-    // Uždarome seną maratono kortelę, jei tokia buvo likusi
     if (marathonIssue) {
       await ghRequest(`/issues/${marathonIssue.number}`, { method: 'PATCH', body: { state: 'closed' } });
     }
@@ -1016,24 +1211,27 @@ async function main() {
   const targetVisionScore = isMarathon ? marathonState.targetVisionScore : TARGET_VISION_INPUT;
   const completedPolishTitles = isMarathon ? marathonState.completedPolishTitles : [];
 
-  console.log(
-    `=== 04 - Autopilotas (${isMarathon ? `Maratonas #${marathonIssue.number}` : 'Vienkartinis'} | ciklai šioje serijoje: ${MAX_CYCLES} | tikslas: ${targetVisionScore}/10) ===`
-  );
-
-  const gdd = readTextIfExists('docs/GDD.md');
-  if (!gdd) {
-    throw new Error('Nerastas docs/GDD.md — pirmiausia sujunkite žaidimo plano PR.');
+  const gddInfo = readGdd();
+  if (!gddInfo.text) {
+    throw new Error('Nerastas nei docs/MASTER_GDD.md, nei docs/GDD.md.');
   }
+
+  console.log(
+    `=== 04 - Autopilotas (${isMarathon ? `Maratonas #${marathonIssue.number}` : 'Vienkartinis'} | GDD: ${gddInfo.path} | ciklai: ${MAX_CYCLES}) ===`
+  );
 
   const mergedSteps = [];
   const mergedPolish = [];
   const blockedItems = [];
+  const splitItems = [];
   let latestVisionScore = isMarathon ? marathonState.latestVisionScore : null;
   let rateLimitWaits = 0;
   let hitRateLimitThisRun = false;
   let autoBugfixCreated = false;
   let stopReason = 'Serija baigta pagal planą';
   let marathonCompleteReason = null;
+
+  const pillars = gddInfo.isV2 ? POLISH_PILLARS_V2 : POLISH_PILLARS_V1;
 
   for (let cycle = 1; cycle <= MAX_CYCLES; cycle += 1) {
     if (isMarathon && marathonState.mergedItems.length >= marathonState.maxTotalPrs) {
@@ -1050,7 +1248,9 @@ async function main() {
       let baselineScore = latestVisionScore;
 
       if (!issue) {
-        const unfinishedCore = openTasks.filter((i) => !(i.labels || []).some((l) => l.name === 'ai-polish'));
+        const unfinishedCore = openTasks.filter(
+          (i) => !(i.labels || []).some((l) => l.name === 'ai-polish' || l.name === 'status:split')
+        );
         if (unfinishedCore.length > 0) {
           stopReason = `Liko užblokuotas pradinis etapas (${unfinishedCore.map((i) => `#${i.number}`).join(', ')})`;
           break;
@@ -1078,14 +1278,13 @@ async function main() {
             break;
           }
         } else {
-          const currentQa = await runLocalQaAndVision();
+          const currentQa = await runLocalQaAndVision(gddInfo.isV2);
           if (!currentQa.ok) {
-            // Savaiminis taisymas: jei main turi klaidą (pvz. Invalid array length), sukuriame Auto-Bugfix ir taisome!
             if (!autoBugfixCreated) {
               autoBugfixCreated = true;
-              console.log(`[Autopilot] Aptikta bazinė QA klaida — automatiškai kuriamas [Auto-Bugfix]: ${currentQa.blockers[0]}`);
+              console.log(`[Autopilot] Aptikta bazinė QA klaida — kuriamas [Auto-Bugfix]: ${currentQa.blockers[0]}`);
               issue = await createIssue({
-                title: `[Auto-Bugfix] Fix runtime/QA defect`,
+                title: '[Auto-Bugfix] Fix runtime/QA defect',
                 body: [
                   'Automated baseline QA detected errors on main:',
                   ...currentQa.blockers.map((b) => `- ${b}`),
@@ -1106,15 +1305,14 @@ async function main() {
             }
             console.log(`[Autopilot] Dabartinis Vision balas: ${baselineScore ?? '-'}/10 (atlikta polish: ${completedPolishTitles.length})`);
 
-            // Sustojame anksčiau tik jei pasiektas tikslinis balas IR pereitos visos 4 kokybės kryptys
-            if (baselineScore !== null && baselineScore >= targetVisionScore && completedPolishTitles.length >= POLISH_PILLARS.length) {
+            if (baselineScore !== null && baselineScore >= targetVisionScore && completedPolishTitles.length >= pillars.length) {
               stopReason = `Žaidimas pasiekė tikslinį lygį (${baselineScore}/10) ir užbaigė visas 4 kokybės kryptis`;
               marathonCompleteReason = stopReason;
               break;
             }
 
             const proposal = await proposePolishTask({
-              gdd,
+              gddInfo,
               srcFiles: collectGameSrcFiles(),
               qa: currentQa,
               completedTitles: completedPolishTitles,
@@ -1149,17 +1347,19 @@ async function main() {
         }
       }
 
-      const res = await executeCycle({ issue, gdd, isPolish, baselineVisionScore: baselineScore });
+      const res = await executeCycle({ issue, gddInfo, isPolish, baselineVisionScore: baselineScore });
 
       if (res.merged) {
-        latestVisionScore = res.visionScore;
-        const labelText = `#${issue.number} ${issue.title} (${res.visionScore}/10)`;
+        if (res.visionScore > 0) latestVisionScore = res.visionScore;
+        const labelText = `#${issue.number} ${issue.title} (${res.visionScore || '-'}/10)`;
         if (isPolish) mergedPolish.push(labelText);
         else mergedSteps.push(labelText);
         if (isMarathon) {
           marathonState.mergedItems.push(labelText);
-          marathonState.latestVisionScore = res.visionScore;
+          if (res.visionScore > 0) marathonState.latestVisionScore = res.visionScore;
         }
+      } else if (res.split) {
+        splitItems.push(`#${issue.number} -> #${res.createdNumbers.join(', #')}`);
       } else {
         const bText = `#${issue.number} ${issue.title}`;
         blockedItems.push(bText);
@@ -1214,12 +1414,11 @@ async function main() {
     }
   }
 
-  // Maratono būsenos atnaujinimas (tylūs komentarai kortelėje; Telegram tik pabaigoje)
   if (isMarathon) {
     marathonState.runsCount += 1;
     if (latestVisionScore) marathonState.latestVisionScore = latestVisionScore;
 
-    if (totalMergedThisRun > 0) {
+    if (totalMergedThisRun > 0 || splitItems.length > 0) {
       marathonState.consecutiveFailRuns = 0;
     } else if (!hitRateLimitThisRun && !marathonCompleteReason) {
       marathonState.consecutiveFailRuns += 1;
@@ -1227,7 +1426,7 @@ async function main() {
 
     const timeExpired = Date.now() >= Date.parse(marathonState.expiresAt);
     const prCapReached = marathonState.mergedItems.length >= marathonState.maxTotalPrs;
-    const failCapReached = marathonState.consecutiveFailRuns >= 3;
+    const failCapReached = marathonState.consecutiveFailRuns >= 4;
 
     if (marathonCompleteReason || timeExpired || prCapReached || failCapReached) {
       const finalReason =
@@ -1236,26 +1435,26 @@ async function main() {
           ? `Pasiektas suplanuotas ${marathonState.maxTotalPrs} patobulinimų limitas`
           : timeExpired
             ? `Pasibaigė suplanuotas ${marathonState.marathonHours} val. maratono laikas`
-            : 'Sustabdyta saugikliu po 3 nesėkmingų serijų iš eilės');
+            : 'Sustabdyta saugikliu po 4 nesėkmingų serijų iš eilės');
       await finishMarathon(marathonIssue.number, marathonState, finalReason);
     } else {
       await saveMarathonState(marathonIssue.number, marathonState);
       await commentOnIssue(
         marathonIssue.number,
-        `⏱️ **Serija #${marathonState.runsCount} baigta:** sujungta PR: **${totalMergedThisRun}** (viso: ${marathonState.mergedItems.length}/${marathonState.maxTotalPrs}) | Vision: **${marathonState.latestVisionScore ?? '-'}/10** | Būsena: ${stopReason}`
+        `⏱️ **Serija #${marathonState.runsCount} baigta:** sujungta PR: **${totalMergedThisRun}** (viso: ${marathonState.mergedItems.length}/${marathonState.maxTotalPrs})${splitItems.length ? ` | ✂️ Padalinta: ${splitItems.join('; ')}` : ''} | Vision: **${marathonState.latestVisionScore ?? '-'}/10** | Būsena: ${stopReason}`
       );
       console.log(`[Marathon] Serija #${marathonState.runsCount} išsaugota. Kita serija — po ~2 val.`);
     }
     return;
   }
 
-  // Vienkartinio paleidimo (marathon_hours = 0) santrauka
   const reportLines = [
     '🌅 Autopiloto santrauka',
     '',
     `✅ Sujungta PR: ${totalMergedThisRun} (Etapai: ${mergedSteps.length} | Tobulinimai: ${mergedPolish.length})`,
     ...mergedSteps.map((s) => `• ${s}`),
     ...mergedPolish.map((p) => `✨ ${p}`),
+    ...(splitItems.length ? ['', `✂️ Automatiškai padalinta: ${splitItems.join(', ')}`] : []),
     ...(blockedItems.length ? ['', `🛑 Užblokuota: ${blockedItems.join(', ')}`] : []),
     '',
     `👁️ Paskutinis Vision DI balas: ${latestVisionScore ? `${latestVisionScore}/10` : '—'}`,
