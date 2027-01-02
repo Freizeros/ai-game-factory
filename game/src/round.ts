@@ -26,7 +26,6 @@ export class RoundManager {
   isComplete: boolean = false;
   prestigeLevel: number = 0;
   
-  // Upgrades stats
   clickPower: number = 1;
   spawnRate: number = balance.baseSpawnRatePerSec;
   rewardMult: number = 1.0;
@@ -47,49 +46,26 @@ export class RoundManager {
     this.roundDuration = balance.roundDurationSec;
     this.prestigeLevel = prestigeLevel;
 
-    // Prestige gives a permanent coin multiplier (+50% per prestige level)
     if (this.prestigeLevel > 0) {
       this.rewardMult += this.prestigeLevel * 0.5;
     }
 
-    // Compute upgrades
     balance.upgrades.forEach(u => {
       const lvl = ownedUpgrades[u.id] || 0;
       if (lvl <= 0) return;
       switch (u.effectType) {
-        case 'click_power':
-          this.clickPower += u.effectValue * lvl;
-          break;
-        case 'spawn_rate':
-          this.spawnRate += u.effectValue * lvl;
-          break;
-        case 'reward_mult':
-          this.rewardMult += u.effectValue * lvl;
-          break;
-        case 'crit_chance':
-          this.critChance += u.effectValue * lvl;
-          break;
-        case 'auto_pulse':
-          this.autoPulse += u.effectValue * lvl;
-          break;
-        case 'round_time':
-          this.roundDuration += u.effectValue * lvl;
-          break;
-        case 'radius_or_range':
-          this.radiusRange += u.effectValue * lvl;
-          break;
-        case 'combo_mult':
-          this.comboMult += u.effectValue * lvl;
-          break;
+        case 'click_power': this.clickPower += u.effectValue * lvl; break;
+        case 'spawn_rate': this.spawnRate += u.effectValue * lvl; break;
+        case 'reward_mult': this.rewardMult += u.effectValue * lvl; break;
+        case 'crit_chance': this.critChance += u.effectValue * lvl; break;
+        case 'auto_pulse': this.autoPulse += u.effectValue * lvl; break;
+        case 'round_time': this.roundDuration += u.effectValue * lvl; break;
+        case 'radius_or_range': this.radiusRange += u.effectValue * lvl; break;
+        case 'combo_mult': this.comboMult += u.effectValue * lvl; break;
       }
     });
 
     this.timeRemaining = this.roundDuration;
-  }
-
-  // Public getter to satisfy rule: NEVER access .prototype on RoundManager instance
-  getPrestigeMultiplier(): number {
-    return 1 + this.prestigeLevel * 0.5;
   }
 
   update(dt: number, tapped: boolean, tapX: number, tapY: number, canvasWidth: number, canvasHeight: number): void {
@@ -100,9 +76,7 @@ export class RoundManager {
 
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
-      if (this.comboTimer <= 0) {
-        this.comboCount = 0;
-      }
+      if (this.comboTimer <= 0) this.comboCount = 0;
     }
 
     updateTarget(this.target, dt);
@@ -133,11 +107,7 @@ export class RoundManager {
       spawnDamageNumber(this.floatingTexts, this.target.x, this.target.y - 70, damage, isCrit);
       spawnRageNumber(this.floatingTexts, this.target.x, this.target.y - 40, damage);
 
-      if (isCrit) {
-        playSound('confetti');
-      } else {
-        playSound('tapPrank');
-      }
+      if (isCrit) playSound('confetti'); else playSound('tapPrank');
     }
 
     this.spawnTimer += dt;
@@ -148,15 +118,12 @@ export class RoundManager {
       const spawnDist = 200 + Math.random() * 100;
       const startX = this.target.x + Math.cos(angle) * spawnDist;
       const startY = this.target.y + Math.sin(angle) * spawnDist;
-
       const isCrit = Math.random() < this.critChance;
-      const critMult = isCrit ? 3.0 : 1.0;
-      const damage = Math.round(8 * this.clickPower * critMult);
+      const damage = Math.round(8 * this.clickPower * (isCrit ? 3.0 : 1.0));
 
       this.pranks.push(spawnPrank(startX, startY, this.target.x, this.target.y, 'horn', damage, isCrit));
       hitTarget(this.target, damage);
       this.ragePeak = Math.max(this.ragePeak, this.target.rage);
-      
       spawnPrankImpactParticles(this.particles, this.target.x, this.target.y - 20, isCrit ? 15 : 8, isCrit);
       spawnAutoPrankNumber(this.floatingTexts, this.target.x, this.target.y - 30, damage);
       playSound('autoPrank');
@@ -180,7 +147,7 @@ export class RoundManager {
     updateParticles(this.particles, dt);
     updateScreenShake(dt);
 
-    if (this.target.rage >= this.target.maxRage) {
+    if (this.target.rage >= 100) {
       this.finaleTriggered = true;
       this.isComplete = true;
       spawnFinaleParticles(this.particles, this.target.x, this.target.y - 50, 70);
@@ -199,15 +166,7 @@ export class RoundManager {
 
   getResult(): RoundResult {
     let currencyEarned = Math.round(this.earnedCoinsBase * this.rewardMult);
-    if (this.finaleTriggered) {
-      currencyEarned = Math.round(currencyEarned * 1.5);
-    }
-    return {
-      currencyEarned,
-      ragePeak: this.ragePeak,
-      finaleTriggered: this.finaleTriggered,
-      duration: this.roundDuration,
-      timeElapsed: this.roundDuration - this.timeRemaining
-    };
+    if (this.finaleTriggered) currencyEarned = Math.round(currencyEarned * 1.5);
+    return { currencyEarned, ragePeak: this.ragePeak, finaleTriggered: this.finaleTriggered, duration: this.roundDuration, timeElapsed: this.roundDuration - this.timeRemaining };
   }
 }

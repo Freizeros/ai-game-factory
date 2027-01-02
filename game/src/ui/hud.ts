@@ -2,11 +2,8 @@ import { RoundManager } from '../round';
 import { balance } from '../state';
 
 export function renderHUD(ctx: CanvasRenderingContext2D, width: number, round: RoundManager, prestigeLevel: number): void {
-  // Top safe area background bar (height 52px, clamp to width)
   ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
   ctx.fillRect(0, 0, width, 52);
-
-  // Divider line under HUD bar
   ctx.strokeStyle = '#38bdf8';
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -14,7 +11,6 @@ export function renderHUD(ctx: CanvasRenderingContext2D, width: number, round: R
   ctx.lineTo(width, 52);
   ctx.stroke();
 
-  // 1. Currency & Timer (Top-Left, non-overlapping)
   ctx.font = 'bold 11px sans-serif';
   ctx.fillStyle = '#ffcc00';
   ctx.textAlign = 'left';
@@ -23,11 +19,9 @@ export function renderHUD(ctx: CanvasRenderingContext2D, width: number, round: R
 
   const mins = Math.floor(round.timeRemaining / 60);
   const secs = Math.floor(round.timeRemaining % 60);
-  const timeStr = `⏱️ ${mins}:${secs < 10 ? '0' : ''}${secs}`;
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(timeStr, 12, 36, 75);
+  ctx.fillText(`⏱️ ${mins}:${secs < 10 ? '0' : ''}${secs}`, 12, 36, 75);
 
-  // 2. Cartoon Rage Meter (Center-Top, sized safely for 390px mobile width)
   const barWidth = Math.min(width * 0.30, 130);
   const barHeight = 16;
   const barX = width / 2 - barWidth / 2;
@@ -37,11 +31,10 @@ export function renderHUD(ctx: CanvasRenderingContext2D, width: number, round: R
   ctx.beginPath();
   ctx.roundRect(barX, barY, barWidth, barHeight, 8);
   ctx.fill();
-  ctx.lineWidth = 2;
   ctx.strokeStyle = '#e43f5a';
   ctx.stroke();
 
-  const fillRatio = Math.min(1, round.target.rage / round.target.maxRage);
+  const fillRatio = Math.min(1, round.target.rage / 100);
   const fillW = Math.max(0, (barWidth - 4) * fillRatio);
   if (fillW > 0) {
     const rageGrad = ctx.createLinearGradient(barX, barY, barX + barWidth, barY);
@@ -59,19 +52,11 @@ export function renderHUD(ctx: CanvasRenderingContext2D, width: number, round: R
   ctx.textBaseline = 'middle';
   ctx.fillText(`RAGE: ${Math.round(round.target.rage)}%`, barX + barWidth / 2, barY + barHeight / 2, barWidth);
 
-  // 3. Prestige / Currency Badge (Top-Right, spaced securely)
   ctx.font = 'bold 11px sans-serif';
-  if (prestigeLevel > 0) {
-    ctx.fillStyle = '#a855f7';
-    ctx.textAlign = 'right';
-    ctx.fillText(`🌟 P.${prestigeLevel}`, width - 12, 26, 60);
-  } else {
-    ctx.fillStyle = '#68d391';
-    ctx.textAlign = 'right';
-    ctx.fillText(`LVL 1`, width - 12, 26, 50);
-  }
+  ctx.textAlign = 'right';
+  ctx.fillStyle = prestigeLevel > 0 ? '#a855f7' : '#68d391';
+  ctx.fillText(prestigeLevel > 0 ? `🌟 P.${prestigeLevel}` : `LVL 1`, width - 12, 26, 60);
 
-  // Combo Badge if active (below top bar)
   if (round.comboCount > 1) {
     ctx.font = 'bold 12px sans-serif';
     ctx.fillStyle = '#ffcc00';
