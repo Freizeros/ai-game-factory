@@ -1,4 +1,5 @@
 import { RoomId } from '../houseMap';
+import { triggerScreenShake } from '../screenShake';
 
 export interface TargetEntity {
   x: number;
@@ -21,6 +22,7 @@ export function updateTarget(target: TargetEntity, dt: number, canvasWidth: numb
 
 export function hitTarget(target: TargetEntity, damage: number): void {
   target.rage += damage;
+  triggerScreenShake(10, 0.3);
 }
 
 export function renderTarget(ctx: CanvasRenderingContext2D, target: TargetEntity, w: number, h: number): void {}

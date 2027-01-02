@@ -1,7 +1,12 @@
 import { RoundManager } from '../round';
 import { balance } from '../state';
 
+let displayedKarma = 0;
+
 export function renderHUD(ctx: CanvasRenderingContext2D, width: number, round: RoundManager, prestigeLevel: number): void {
+  const targetKarma = Math.floor(round.target.rage * 0.5);
+  displayedKarma += (targetKarma - displayedKarma) * 0.1;
+
   ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
   ctx.fillRect(0, 0, width, 52);
   ctx.strokeStyle = '#38bdf8';
@@ -15,7 +20,7 @@ export function renderHUD(ctx: CanvasRenderingContext2D, width: number, round: R
   ctx.fillStyle = '#ffcc00';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`💰 ${balance.currencyName}: ${Math.floor(round.target.rage * 0.5)}`, 12, 18, 120);
+  ctx.fillText(`💰 ${balance.currencyName}: ${Math.floor(displayedKarma)}`, 12, 18, 120);
 
   const mins = Math.floor(round.timeRemaining / 60);
   const secs = Math.floor(round.timeRemaining % 60);

@@ -18,6 +18,7 @@ export interface ArmedTrap {
   trapType: TrapItemType;
   armed: boolean;
   comboCount: number;
+  pulse: number;
 }
 
 export interface TrapInventoryState {
@@ -93,5 +94,15 @@ export function renderTrapInventoryUI(ctx: CanvasRenderingContext2D, inventory: 
       ctx.fillText(item.icon, slotX + slotSize / 2, y + slotSize / 2);
     }
   }
+  ctx.restore();
+}
+
+export function renderArmedTrapGlow(ctx: CanvasRenderingContext2D, x: number, y: number, time: number): void {
+  const alpha = 0.3 + Math.sin(time * 5) * 0.2;
+  ctx.save();
+  ctx.fillStyle = `rgba(255, 204, 0, ${alpha})`;
+  ctx.beginPath();
+  ctx.arc(x, y, 15, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 }
