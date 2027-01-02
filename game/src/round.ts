@@ -1,6 +1,6 @@
 import { TargetEntity, createTarget, updateTarget } from './entities/target';
-import { Prankster, FloatingText, updateFloatingTexts } from './entities/prankster';
-import { Particle, updateParticles } from './particles';
+import { Prankster, updateFloatingTexts, FloatingText } from './entities/prankster';
+import { Particle } from './particles';
 import { updateScreenShake } from './screenShake';
 import { TRAP_TARGET_ITEMS } from './houseMap';
 import { ArmedTrap } from './traps';
@@ -21,10 +21,8 @@ export class RoundManager {
   timeElapsed: number = 0;
   isComplete: boolean = false;
   isWin: boolean = false;
-  comboCount: number = 0;
   triggeredTrapsCount: number = 0;
   maxTraps: number = TRAP_TARGET_ITEMS.length;
-  caughtPlayer: boolean = false;
   armedTraps: ArmedTrap[] = [];
 
   constructor(ownedUpgrades: Record<string, number>, archetype: 'road_rage' | 'corporate_boss' | 'annoying_tourist' = 'road_rage', prestigeLevel: number = 0) {
@@ -54,7 +52,7 @@ export class RoundManager {
 
   getResult(): RoundResult {
     return {
-      currencyEarned: this.isWin ? 500 : (this.caughtPlayer ? 50 : 100),
+      currencyEarned: this.isWin ? 500 : 50,
       ragePeak: this.target.rage,
       finaleTriggered: this.isWin,
       duration: this.timeElapsed,

@@ -5,7 +5,6 @@ import { getScreenShakeOffset } from './screenShake';
 import { renderHUD } from './ui/hud';
 import { renderDollhouse } from './dollhouseArt';
 import { PlayerController } from './player';
-import { renderCharacter } from './characterArt';
 import { renderArmedTrapGlow } from './traps';
 import { TRAP_TARGET_ITEMS, HOUSE_ROOMS, getHouseRect } from './houseMap';
 
@@ -26,7 +25,7 @@ export function renderRound(
   });
 
   renderTarget(ctx, round.target, width, height);
-  if (player) renderCharacter(ctx, player as any, round.timeElapsed);
+  if (player) player.render(ctx, width, height);
 
   const house = getHouseRect(width, height);
   for (const trap of round.armedTraps) {
