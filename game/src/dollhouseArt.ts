@@ -7,6 +7,26 @@ export interface DollhouseRenderState {
   targetRoom?: string;
 }
 
+// Cache for Arena 1 House Asset
+let cachedHouseImg: HTMLImageElement | null = null;
+let houseImgLoaded = false;
+let houseImgAttempted = false;
+
+function getHouseImage(): HTMLImageElement | null {
+  if (!houseImgAttempted) {
+    houseImgAttempted = true;
+    cachedHouseImg = new Image();
+    cachedHouseImg.src = './assets/arena-1-house.png';
+    cachedHouseImg.onload = () => {
+      houseImgLoaded = true;
+    };
+    cachedHouseImg.onerror = () => {
+      houseImgLoaded = false;
+    };
+  }
+  return houseImgLoaded && cachedHouseImg ? cachedHouseImg : null;
+}
+
 export function renderDollhouse(
   ctx: CanvasRenderingContext2D,
   screenWidth: number,
@@ -14,6 +34,7 @@ export function renderDollhouse(
   state: DollhouseRenderState = {}
 ): void {
   const house = getHouseRect(screenWidth, screenHeight);
+  const houseImg = getHouseImage();
 
   ctx.save();
 
@@ -41,55 +62,80 @@ export function renderDollhouse(
   ctx.textAlign = 'center';
   ctx.fillText('🏡 KAREN\'S HOUSE (ARENA 1)', house.x + house.width / 2, house.y - 26, house.width);
 
-  // Render Rooms
-  for (const room of HOUSE_ROOMS) {
-    const r = room.rect(house);
+  // If real image asset is loaded, render it cleanly across the house arena
+  if (houseImg) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(house.x, house.y, house.width, house.height, 8);
+    ctx.clip();
+    ctx.drawImage(houseImg, house.x, house.y, house.width, house.height);
+    ctx.restore();
+  } else {
+    // Fallback vector room rendering if asset is still loading
+    for (const room of HOUSE_ROOMS) {
+      const r = room.rect(house);
 
-    // Wall Background
-    ctx.fillStyle = room.wallColor;
-    ctx.fillRect(r.x, r.y, r.width, r.height);
+      // Wall Background
+      ctx.fillStyle = room.wallColor;
+      ctx.fillRect(r.x, r.y, r.width, r.height);
 
-    // Wallpaper Pattern (subtle vertical stripes)
-    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-    ctx.lineWidth = 2;
-    for (let wx = r.x + 20; wx < r.x + r.width; wx += 25) {
+      // Wallpaper Pattern (subtle vertical stripes)
+      ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+      ctx.lineWidth = 2;
+      for (let wx = r.x + 20; wx < r.x + r.width; wx += 25) {
+        ctx.beginPath();
+        ctx.moveTo(wx, r.y);
+        ctx.lineTo(wx, r.y + r.height * 0.75);
+        ctx.stroke();
+      }
+
+      // Floor Base
+      ctx.fillStyle = room.floorColor;
+      ctx.fillRect(r.x, r.y + r.height * 0.75, r.width, r.height * 0.25);
+
+      // Floor planks
+      ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(wx, r.y);
-      ctx.lineTo(wx, r.y + r.height * 0.75);
+      ctx.moveTo(r.x, r.y + r.height * 0.75);
+      ctx.lineTo(r.x + r.width, r.y + r.height * 0.75);
       ctx.stroke();
     }
+  }
 
-    // Floor Base
-    ctx.fillStyle = room.floorColor;
-    ctx.fillRect(r.x, r.y + r.height * 0.75, r.width, r.height * 0.25);
+  // Draw sleek glowing interaction wireframes and room accents (replacing chunky grey text boxes)
+  for (const room of HOUSE_ROOMS) {
+    const r = room.rect(house);
+    
+    // Subtle room glow border
+    ctx.strokeStyle = room.color;
+    ctx.lineWidth = 1.5;
+    ctx.globalAlpha = 0.4;
+    ctx.strokeRect(r.x + 4, r.y + 4, r.width - 8, r.height - 8);
+    ctx.globalAlpha = 1.0;
 
-    // Floor planks
-    ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+    // Room Label Pill (clean minimal glowing badge)
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.strokeStyle = room.color;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(r.x, r.y + r.height * 0.75);
-    ctx.lineTo(r.x + r.width, r.y + r.height * 0.75);
-    ctx.stroke();
-
-    // Room Label badge
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.7)';
-    ctx.beginPath();
-    ctx.roundRect(r.x + 8, r.y + 8, 110, 22, 6);
+    ctx.roundRect(r.x + 10, r.y + 10, 105, 22, 6);
     ctx.fill();
+    ctx.stroke();
 
     ctx.fillStyle = room.color;
     ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(room.name.toUpperCase(), r.x + 14, r.y + 23, 98);
+    ctx.fillText(room.name.toUpperCase(), r.x + 16, r.y + 25, 93);
   }
 
   // Draw connecting staircase between Floor 1 and Floor 2 (Hallway to Living Room)
   const hallRect = HOUSE_ROOMS.find((r) => r.id === 'hallway')?.rect(house);
   const livRect = HOUSE_ROOMS.find((r) => r.id === 'living_room')?.rect(house);
   if (hallRect && livRect) {
-    ctx.fillStyle = 'rgba(251, 191, 36, 0.25)';
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.2)';
     ctx.strokeStyle = '#fbbf24';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.5;
     const stairX = hallRect.x + hallRect.width - 45;
     const stairY = hallRect.y;
     const stairW = 40;
@@ -117,7 +163,7 @@ export function renderDollhouse(
 
     const isInside = state.activeHidingSpot === spot.id;
 
-    ctx.fillStyle = isInside ? '#22c55e' : '#475569';
+    ctx.fillStyle = isInside ? 'rgba(34, 197, 94, 0.8)' : 'rgba(71, 85, 105, 0.6)';
     ctx.strokeStyle = isInside ? '#86efac' : '#94a3b8';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -141,7 +187,7 @@ export function renderDollhouse(
 
     const isTriggered = state.triggeredTraps?.[trap.id];
 
-    ctx.fillStyle = isTriggered ? '#ef4444' : '#eab308';
+    ctx.fillStyle = isTriggered ? 'rgba(239, 68, 68, 0.85)' : 'rgba(234, 179, 8, 0.85)';
     ctx.strokeStyle = '#fef08a';
     ctx.lineWidth = 2;
     ctx.beginPath();
