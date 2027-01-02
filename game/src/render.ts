@@ -1,11 +1,13 @@
 import { RoundManager } from './round';
 import { renderTarget } from './entities/target';
-import { renderParticles, spawnPrankImpactParticles } from './particles';
+import { renderParticles } from './particles';
 import { getScreenShakeOffset } from './screenShake';
 import { renderHUD } from './ui/hud';
 import { renderDollhouse } from './dollhouseArt';
 import { PlayerController } from './player';
-import { spawnCurrencyNumber } from './ui/floatingNumbers';
+import { renderCharacter } from './characterArt';
+import { renderArmedTrapGlow } from './traps';
+import { TRAP_TARGET_ITEMS, HOUSE_ROOMS, getHouseRect } from './houseMap';
 
 export function renderRound(
   ctx: CanvasRenderingContext2D,
@@ -24,28 +26,21 @@ export function renderRound(
   });
 
   renderTarget(ctx, round.target, width, height);
+  if (player) renderCharacter(ctx, player as any, round.timeElapsed);
 
-  if (player) player.render(ctx, width, height);
-
-  if (round.lastTriggeredTrap) {
-    spawnPrankImpactParticles(round.particles, round.target.x, round.target.y, 20, true);
-    spawnCurrencyNumber(round.floatingTexts, round.target.x, round.target.y, 100);
-    round.lastTriggeredTrap = null;
+  const house = getHouseRect(width, height);
+  for (const trap of round.armedTraps) {
+    if (trap.armed) {
+      const item = TRAP_TARGET_ITEMS.find(t => t.id === trap.targetItemId);
+      const room = HOUSE_ROOMS.find(r => r.id === trap.roomId);
+      if (item && room) {
+        const r = room.rect(house);
+        renderArmedTrapGlow(ctx, r.x + item.x + item.width/2, r.y + item.y + item.height/2, round.timeElapsed);
+      }
+    }
   }
 
   renderParticles(ctx, round.particles);
-
-  for (const ft of round.floatingTexts) {
-    ctx.save();
-    ctx.globalAlpha = Math.max(0, ft.alpha);
-    ctx.font = `bold ${ft.size}px sans-serif`;
-    ctx.fillStyle = ft.color;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillText(ft.text, ft.x, ft.y);
-    ctx.restore();
-  }
-
-  renderHUD(ctx, width, round, prestigeLevel);
+  renderHUD(ctx, width, height, round, prestigeLevel);
   ctx.restore();
 }

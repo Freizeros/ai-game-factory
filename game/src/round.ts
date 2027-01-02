@@ -1,9 +1,9 @@
-import { balance } from './state';
 import { TargetEntity, createTarget, updateTarget } from './entities/target';
 import { Prankster, FloatingText, updateFloatingTexts } from './entities/prankster';
-import { spawnPrankImpactParticles, Particle, updateParticles } from './particles';
-import { triggerScreenShake, updateScreenShake } from './screenShake';
+import { Particle, updateParticles } from './particles';
+import { updateScreenShake } from './screenShake';
 import { TRAP_TARGET_ITEMS } from './houseMap';
+import { ArmedTrap } from './traps';
 
 export interface RoundResult {
   currencyEarned: number;
@@ -20,11 +20,12 @@ export class RoundManager {
   particles: Particle[] = [];
   timeElapsed: number = 0;
   isComplete: boolean = false;
-  lastTriggeredTrap: any | null = null;
+  isWin: boolean = false;
   comboCount: number = 0;
   triggeredTrapsCount: number = 0;
   maxTraps: number = TRAP_TARGET_ITEMS.length;
   caughtPlayer: boolean = false;
+  armedTraps: ArmedTrap[] = [];
 
   constructor(ownedUpgrades: Record<string, number>, archetype: 'road_rage' | 'corporate_boss' | 'annoying_tourist' = 'road_rage', prestigeLevel: number = 0) {
     this.target = createTarget(archetype);
@@ -38,26 +39,24 @@ export class RoundManager {
 
     updateTarget(this.target, dt, canvasWidth, canvasHeight);
     updateFloatingTexts(this.floatingTexts, dt);
-    updateParticles(this.particles, dt);
     updateScreenShake(dt);
 
     if (targetRoom === playerRoom && !playerHidden) {
-      this.caughtPlayer = true;
       this.isComplete = true;
+      this.isWin = false;
     }
 
     if (this.triggeredTrapsCount >= this.maxTraps) {
       this.isComplete = true;
+      this.isWin = true;
     }
   }
 
   getResult(): RoundResult {
-    const currencyEarned = this.caughtPlayer ? 50 : 250 + this.triggeredTrapsCount * 100;
-    const ragePeak = this.caughtPlayer ? 1000 : (this.triggeredTrapsCount / this.maxTraps) * 1000;
     return {
-      currencyEarned,
-      ragePeak,
-      finaleTriggered: this.triggeredTrapsCount >= this.maxTraps,
+      currencyEarned: this.isWin ? 500 : (this.caughtPlayer ? 50 : 100),
+      ragePeak: this.target.rage,
+      finaleTriggered: this.isWin,
       duration: this.timeElapsed,
       timeElapsed: this.timeElapsed
     };
