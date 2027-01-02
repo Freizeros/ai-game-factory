@@ -39,12 +39,11 @@ export class RoundManager {
     updateFloatingTexts(this.floatingTexts, dt);
     updateScreenShake(dt);
 
+    // Check Win/Loss conditions
     if (targetRoom === playerRoom && !playerHidden) {
       this.isComplete = true;
       this.isWin = false;
-    }
-
-    if (this.triggeredTrapsCount >= this.maxTraps) {
+    } else if (this.triggeredTrapsCount >= this.maxTraps) {
       this.isComplete = true;
       this.isWin = true;
     }

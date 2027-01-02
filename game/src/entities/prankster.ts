@@ -1,5 +1,3 @@
-import { RoomId, HOUSE_ROOMS } from '../houseMap';
-
 export interface Prankster {
   x: number;
   y: number;
