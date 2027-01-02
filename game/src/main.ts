@@ -9,6 +9,8 @@ import { VictoryScreen } from './ui/victoryScreen';
 import { PrestigeDialog } from './ui/prestigeDialog';
 import { applyPrestige } from './upgrades';
 import { initAudioOnGesture } from './audio';
+import { renderDollhouse } from './dollhouseArt';
+import { PlayerController } from './player';
 
 const root = document.getElementById('app') || document.body;
 
@@ -58,6 +60,7 @@ if (canvas && ctx) {
   const prestigeDialog = new PrestigeDialog();
   
   let roundManager: RoundManager | null = null;
+  let playerController: PlayerController = new PlayerController();
   let currentRoundSummaryData: RoundSummaryData | null = null;
   let upgradesSnapshotBeforeRound: Record<string, number> = {};
   let victoryTriggeredThisPrestige = false;
@@ -70,6 +73,7 @@ if (canvas && ctx) {
     const archetypes: Array<'road_rage' | 'corporate_boss' | 'annoying_tourist'> = ['road_rage', 'corporate_boss', 'annoying_tourist'];
     const chosenArchetype = archetypes[Math.floor(Math.random() * archetypes.length)];
     roundManager = new RoundManager(state.ownedUpgrades, chosenArchetype, state.prestigeLevel);
+    playerController = new PlayerController();
     mode = 'round';
   };
 
@@ -119,8 +123,44 @@ if (canvas && ctx) {
         startNewRound();
       }
     } else if (mode === 'round' && roundManager) {
-      roundManager.update(dt, input.justClicked, input.x, input.y, displayW, displayH);
+      if (input.justClicked) {
+        // Check if toggle stance button clicked (bottom bar)
+        const btnX = displayW / 2 - 80;
+        const btnY = displayH - 65;
+        const btnW = 160;
+        const btnH = 45;
+        if (input.x >= btnX && input.x <= btnX + btnW && input.y >= btnY && input.y <= btnY + btnH) {
+          playerController.toggleStance();
+        } else {
+          playerController.handleTap(input.x, input.y, displayW, displayH);
+        }
+      }
+
+      playerController.update(dt);
+      roundManager.update(dt, false, 0, 0, displayW, displayH);
+
+      // Render 2.0 4-Room Dollhouse & Prankster
+      renderDollhouse(ctx, displayW, displayH, {
+        activeHidingSpot: playerController.activeHidingSpotId || undefined
+      });
+      playerController.render(ctx, displayW, displayH);
       renderRound(ctx, displayW, displayH, roundManager, state.prestigeLevel);
+
+      // Render Stance Toggle & UI Controls on bottom
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      const tBtnX = displayW / 2 - 80;
+      const tBtnY = displayH - 65;
+      ctx.beginPath();
+      ctx.roundRect(tBtnX, tBtnY, 160, 45, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(playerController.stance === 'run' ? '🏃 MODE: RUN (LOUD)' : '🤫 MODE: SNEAK (QUIET)', displayW / 2, tBtnY + 28);
 
       if (roundManager.isComplete) {
         const roundRes = roundManager.getResult();
