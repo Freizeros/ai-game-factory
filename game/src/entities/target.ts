@@ -1,5 +1,7 @@
 import { RoomId } from '../houseMap';
 import { triggerScreenShake } from '../screenShake';
+import { FloatingText } from './prankster';
+import { spawnFloatingNumber } from '../ui/floatingNumbers';
 
 export interface TargetEntity {
   x: number;
@@ -20,9 +22,16 @@ export function createTarget(archetype: TargetEntity['archetype']): TargetEntity
 
 export function updateTarget(target: TargetEntity, dt: number, canvasWidth: number, canvasHeight: number): void {}
 
-export function hitTarget(target: TargetEntity, damage: number): void {
+export function hitTarget(target: TargetEntity, damage: number, floatingTexts: FloatingText[]): void {
   target.rage += damage;
-  triggerScreenShake(10, 0.3);
+  triggerScreenShake(15, 0.4);
+  spawnFloatingNumber(floatingTexts, {
+    text: `PRANKED! +${damage}`,
+    x: target.x,
+    y: target.y - 50,
+    color: '#ffcc00',
+    size: 28
+  });
 }
 
 export function renderTarget(ctx: CanvasRenderingContext2D, target: TargetEntity, w: number, h: number): void {}
