@@ -7,9 +7,7 @@ export interface DollhouseRenderState {
   targetRoom?: string;
 }
 
-// Cache for Arena 1 House Asset
 let cachedHouseImg: HTMLImageElement | null = null;
-let houseImgLoaded = false;
 let houseImgAttempted = false;
 
 function getHouseImage(): HTMLImageElement | null {
@@ -17,14 +15,8 @@ function getHouseImage(): HTMLImageElement | null {
     houseImgAttempted = true;
     cachedHouseImg = new Image();
     cachedHouseImg.src = './assets/arena-1-house.png';
-    cachedHouseImg.onload = () => {
-      houseImgLoaded = true;
-    };
-    cachedHouseImg.onerror = () => {
-      houseImgLoaded = false;
-    };
   }
-  return houseImgLoaded && cachedHouseImg ? cachedHouseImg : null;
+  return cachedHouseImg && cachedHouseImg.complete && cachedHouseImg.naturalWidth > 0 ? cachedHouseImg : null;
 }
 
 export function renderDollhouse(
@@ -72,87 +64,11 @@ export function renderDollhouse(
     ctx.drawImage(houseImg, house.x, house.y, house.width, house.height);
     ctx.restore();
   } else {
-    // Fallback vector room rendering if asset is still loading
-    for (const room of HOUSE_ROOMS) {
-      const r = room.rect(house);
-
-      // Wall Background
-      ctx.fillStyle = room.wallColor;
-      ctx.fillRect(r.x, r.y, r.width, r.height);
-
-      // Wallpaper Pattern (subtle vertical stripes)
-      ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-      ctx.lineWidth = 2;
-      for (let wx = r.x + 20; wx < r.x + r.width; wx += 25) {
-        ctx.beginPath();
-        ctx.moveTo(wx, r.y);
-        ctx.lineTo(wx, r.y + r.height * 0.75);
-        ctx.stroke();
-      }
-
-      // Floor Base
-      ctx.fillStyle = room.floorColor;
-      ctx.fillRect(r.x, r.y + r.height * 0.75, r.width, r.height * 0.25);
-
-      // Floor planks
-      ctx.strokeStyle = 'rgba(0,0,0,0.2)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(r.x, r.y + r.height * 0.75);
-      ctx.lineTo(r.x + r.width, r.y + r.height * 0.75);
-      ctx.stroke();
-    }
-  }
-
-  // Draw sleek glowing interaction wireframes and room accents (replacing chunky grey text boxes)
-  for (const room of HOUSE_ROOMS) {
-    const r = room.rect(house);
-    
-    // Subtle room glow border
-    ctx.strokeStyle = room.color;
-    ctx.lineWidth = 1.5;
-    ctx.globalAlpha = 0.4;
-    ctx.strokeRect(r.x + 4, r.y + 4, r.width - 8, r.height - 8);
-    ctx.globalAlpha = 1.0;
-
-    // Room Label Pill (clean minimal glowing badge)
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-    ctx.strokeStyle = room.color;
-    ctx.lineWidth = 1;
+    // Clean fallback background while image loads
+    ctx.fillStyle = '#1e293b';
     ctx.beginPath();
-    ctx.roundRect(r.x + 10, r.y + 10, 105, 22, 6);
+    ctx.roundRect(house.x, house.y, house.width, house.height, 8);
     ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = room.color;
-    ctx.font = 'bold 11px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillText(room.name.toUpperCase(), r.x + 16, r.y + 25, 93);
-  }
-
-  // Draw connecting staircase between Floor 1 and Floor 2 (Hallway to Living Room)
-  const hallRect = HOUSE_ROOMS.find((r) => r.id === 'hallway')?.rect(house);
-  const livRect = HOUSE_ROOMS.find((r) => r.id === 'living_room')?.rect(house);
-  if (hallRect && livRect) {
-    ctx.fillStyle = 'rgba(251, 191, 36, 0.2)';
-    ctx.strokeStyle = '#fbbf24';
-    ctx.lineWidth = 1.5;
-    const stairX = hallRect.x + hallRect.width - 45;
-    const stairY = hallRect.y;
-    const stairW = 40;
-    const stairH = hallRect.height;
-
-    ctx.fillRect(stairX, stairY, stairW, stairH);
-    ctx.strokeRect(stairX, stairY, stairW, stairH);
-
-    // Step lines
-    for (let sy = stairY + 10; sy < stairY + stairH; sy += 14) {
-      ctx.beginPath();
-      ctx.moveTo(stairX, sy);
-      ctx.lineTo(stairX + stairW, sy);
-      ctx.stroke();
-    }
   }
 
   // Render Furniture & Hiding Spots
@@ -165,19 +81,13 @@ export function renderDollhouse(
 
     const isInside = state.activeHidingSpot === spot.id;
 
-    ctx.fillStyle = isInside ? 'rgba(34, 197, 94, 0.8)' : 'rgba(71, 85, 105, 0.6)';
-    ctx.strokeStyle = isInside ? '#86efac' : '#94a3b8';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = isInside ? 'rgba(34, 197, 94, 0.8)' : 'rgba(71, 85, 105, 0.4)';
+    ctx.strokeStyle = isInside ? '#86efac' : 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(sx, sy, spot.width, spot.height, 8);
+    ctx.roundRect(sx, sy, spot.width, spot.height, 6);
     ctx.fill();
     ctx.stroke();
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 9px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillText(spot.name, sx + spot.width / 2, sy + spot.height / 2 + 3, spot.width - 4);
   }
 
   // Render Trap Targets
@@ -190,9 +100,9 @@ export function renderDollhouse(
 
     const isTriggered = state.triggeredTraps?.[trap.id];
 
-    ctx.fillStyle = isTriggered ? 'rgba(239, 68, 68, 0.85)' : 'rgba(234, 179, 8, 0.85)';
+    ctx.fillStyle = isTriggered ? 'rgba(239, 68, 68, 0.85)' : 'rgba(234, 179, 8, 0.75)';
     ctx.strokeStyle = '#fef08a';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.roundRect(tx, ty, trap.width, trap.height, 6);
     ctx.fill();
@@ -200,10 +110,10 @@ export function renderDollhouse(
 
     // Comic glint
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 10px sans-serif';
+    ctx.font = 'bold 9px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(isTriggered ? '💥' : '⚡', tx + trap.width / 2, ty + trap.height / 2 + 4);
+    ctx.fillText(isTriggered ? '💥' : '⚡', tx + trap.width / 2, ty + trap.height / 2 + 3);
   }
 
   // Render Collectible Scraps
@@ -217,14 +127,14 @@ export function renderDollhouse(
 
     ctx.fillStyle = '#ec4899';
     ctx.strokeStyle = '#fbcfe8';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(scx, scy, 10, 0, Math.PI * 2);
+    ctx.arc(scx, scy, 9, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 9px sans-serif';
+    ctx.font = 'bold 8px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     ctx.fillText('📄', scx, scy + 3);

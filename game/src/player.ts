@@ -5,18 +5,18 @@ export type Stance = 'sneak' | 'run';
 export class PlayerController {
   public currentRoomId: RoomId = 'hallway';
   public targetRoomId: RoomId = 'hallway';
-  public x: number = 100;
-  public y: number = 150;
-  public targetX: number = 100;
-  public targetY: number = 150;
+  public x: number = 80;
+  public y: number = 30;
+  public targetX: number = 80;
+  public targetY: number = 30;
   public stance: Stance = 'sneak';
   public isHidden: boolean = false;
   public activeHidingSpotId: string | null = null;
   public isMoving: boolean = false;
   public moveProgress: number = 1;
   public moveDuration: number = 0.8;
-  public startX: number = 100;
-  public startY: number = 150;
+  public startX: number = 80;
+  public startY: number = 30;
 
   // Noise rings for running
   private noiseRings: Array<{ x: number; y: number; radius: number; opacity: number }> = [];
@@ -30,9 +30,8 @@ export class PlayerController {
     this.targetRoomId = roomId;
     const room = HOUSE_ROOMS.find(r => r.id === roomId);
     if (room) {
-      // Default to center of room
-      this.x = 100;
-      this.y = 50;
+      this.x = 80;
+      this.y = 30;
       this.targetX = this.x;
       this.targetY = this.y;
     }
@@ -57,24 +56,21 @@ export class PlayerController {
       const sx = r.x + spot.x;
       const sy = r.y + r.height * 0.75 - spot.height;
 
-      if (clickX >= sx - 10 && clickX <= sx + spot.width + 10 &&
-          clickY >= sy - 10 && clickY <= sy + spot.height + 10) {
+      if (clickX >= sx - 15 && clickX <= sx + spot.width + 15 &&
+          clickY >= sy - 15 && clickY <= sy + spot.height + 15) {
         if (this.isHidden) {
-          // Unhide
           this.isHidden = false;
           this.activeHidingSpotId = null;
         } else {
-          // Hide
           this.isHidden = true;
           this.activeHidingSpotId = spot.id;
           this.x = spot.x + spot.width / 2;
-          this.y = spot.height * 0.5;
+          this.y = spot.height * 0.4;
         }
         return true;
       }
     }
 
-    // If hidden, tapping anywhere else unhides
     if (this.isHidden) {
       this.isHidden = false;
       this.activeHidingSpotId = null;
@@ -87,16 +83,15 @@ export class PlayerController {
         if (room.id !== this.currentRoomId) {
           this.startMoveToRoom(room.id, screenWidth, screenHeight);
         } else {
-          // Move locally within room
+          // Move locally within room floor bounds
           const localX = clickX - r.x;
-          const localY = clickY - (r.y + r.height * 0.75 - 40);
           this.startX = this.x;
           this.startY = this.y;
-          this.targetX = Math.max(20, Math.min(r.width - 20, localX));
-          this.targetY = Math.max(10, Math.min(40, localY));
+          this.targetX = Math.max(25, Math.min(r.width - 25, localX));
+          this.targetY = 30; // on floor level
           this.moveProgress = 0;
           this.isMoving = true;
-          this.moveDuration = this.stance === 'run' ? 0.4 : 0.8;
+          this.moveDuration = this.stance === 'run' ? 0.35 : 0.7;
         }
         return true;
       }
@@ -124,7 +119,7 @@ export class PlayerController {
     this.targetRoomId = destRoomId;
     this.moveProgress = 0;
     this.isMoving = true;
-    this.moveDuration = this.stance === 'run' ? 0.5 : 0.9;
+    this.moveDuration = this.stance === 'run' ? 0.45 : 0.8;
   }
 
   public update(dt: number) {
@@ -136,24 +131,17 @@ export class PlayerController {
         this.x = this.targetX;
         this.y = this.targetY;
       } else {
-        // Smooth lerp
         const t = this.moveProgress;
         const easeT = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
         this.x = this.startX + (this.targetX - this.startX) * easeT;
         this.y = this.startY + (this.targetY - this.startY) * easeT;
       }
 
-      // Emit noise rings if running
       if (this.stance === 'run' && Math.random() < 0.3) {
-        const room = HOUSE_ROOMS.find(r => r.id === this.currentRoomId);
-        if (room) {
-          // Approximate global coordinates
-          this.noiseRings.push({ x: this.x, y: this.y, radius: 10, opacity: 0.8 });
-        }
+        this.noiseRings.push({ x: this.x, y: this.y, radius: 10, opacity: 0.8 });
       }
     }
 
-    // Update noise rings
     for (let i = this.noiseRings.length - 1; i >= 0; i--) {
       const ring = this.noiseRings[i];
       ring.radius += dt * 50;
@@ -171,11 +159,10 @@ export class PlayerController {
     const r = room.rect(house);
 
     const px = r.x + this.x;
-    const py = r.y + r.height * 0.75 - 35 + (this.y - 30);
+    const py = r.y + r.height * 0.75 - 25 + (this.y - 30);
 
     ctx.save();
 
-    // Render noise rings if any
     for (const ring of this.noiseRings) {
       ctx.strokeStyle = `rgba(239, 68, 68, ${ring.opacity})`;
       ctx.lineWidth = 2;
@@ -185,51 +172,47 @@ export class PlayerController {
     }
 
     if (this.isHidden) {
-      // Peeking eyes when hidden
       ctx.fillStyle = '#fde047';
       ctx.beginPath();
-      ctx.arc(px - 6, py, 4, 0, Math.PI * 2);
-      ctx.arc(px + 6, py, 4, 0, Math.PI * 2);
+      ctx.arc(px - 5, py - 5, 4, 0, Math.PI * 2);
+      ctx.arc(px + 5, py - 5, 4, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = '#000000';
       ctx.beginPath();
-      ctx.arc(px - 6, py, 1.5, 0, Math.PI * 2);
-      ctx.arc(px + 6, py, 1.5, 0, Math.PI * 2);
+      ctx.arc(px - 5, py - 5, 1.5, 0, Math.PI * 2);
+      ctx.arc(px + 5, py - 5, 1.5, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // Prankster Body
       ctx.fillStyle = this.stance === 'run' ? '#ef4444' : '#8b5cf6';
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2;
 
       ctx.beginPath();
-      ctx.roundRect(px - 12, py - 25, 24, 30, 8);
+      ctx.roundRect(px - 10, py - 24, 20, 26, 6);
       ctx.fill();
       ctx.stroke();
 
-      // Head / Mask
       ctx.fillStyle = '#fcd34d';
       ctx.beginPath();
-      ctx.arc(px, py - 32, 10, 0, Math.PI * 2);
+      ctx.arc(px, py - 30, 9, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // Mischief Eyes
       ctx.fillStyle = '#000';
-      ctx.fillRect(px - 4, py - 35, 3, 3);
-      ctx.fillRect(px + 1, py - 35, 3, 3);
+      ctx.fillRect(px - 3, py - 33, 2, 2);
+      ctx.fillRect(px + 1, py - 33, 2, 2);
 
-      // Stance badge
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
       ctx.beginPath();
-      ctx.roundRect(px - 22, py - 52, 44, 16, 4);
+      ctx.roundRect(px - 20, py - 48, 40, 14, 4);
       ctx.fill();
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 9px sans-serif';
+      ctx.font = 'bold 8px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(this.stance === 'run' ? '🏃 RUN' : '🤫 SNEAK', px, py - 40);
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(this.stance === 'run' ? '🏃 RUN' : '🤫 SNEAK', px, py - 38);
     }
 
     ctx.restore();

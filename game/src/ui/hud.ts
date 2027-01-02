@@ -2,40 +2,40 @@ import { RoundManager } from '../round';
 import { balance } from '../state';
 
 export function renderHUD(ctx: CanvasRenderingContext2D, width: number, round: RoundManager, prestigeLevel: number): void {
-  // Top safe area background bar (height 56px, clamp to width)
-  ctx.fillStyle = 'rgba(26, 26, 46, 0.95)';
-  ctx.fillRect(0, 0, width, 56);
+  // Top safe area background bar (height 52px, clamp to width)
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
+  ctx.fillRect(0, 0, width, 52);
 
   // Divider line under HUD bar
   ctx.strokeStyle = '#38bdf8';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(0, 56);
-  ctx.lineTo(width, 56);
+  ctx.moveTo(0, 52);
+  ctx.lineTo(width, 52);
   ctx.stroke();
 
-  // 1. Currency & Timer (Top-Left, carefully spaced to avoid overlap on 390px mobile)
-  ctx.font = 'bold 12px sans-serif';
+  // 1. Currency & Timer (Top-Left, non-overlapping)
+  ctx.font = 'bold 11px sans-serif';
   ctx.fillStyle = '#ffcc00';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('💰 Ctr', 14, 20, 55);
+  ctx.fillText(`💰 ${balance.currencyName}: ${Math.floor(round.target.rage * 0.5)}`, 12, 18, 120);
 
   const mins = Math.floor(round.timeRemaining / 60);
   const secs = Math.floor(round.timeRemaining % 60);
   const timeStr = `⏱️ ${mins}:${secs < 10 ? '0' : ''}${secs}`;
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(timeStr, 14, 38, 70);
+  ctx.fillText(timeStr, 12, 36, 75);
 
   // 2. Cartoon Rage Meter (Center-Top, sized safely for 390px mobile width)
-  const barWidth = Math.min(width * 0.32, 140);
-  const barHeight = 18;
-  const barX = width / 2 - barWidth / 2 + 15;
-  const barY = 19;
+  const barWidth = Math.min(width * 0.30, 130);
+  const barHeight = 16;
+  const barX = width / 2 - barWidth / 2;
+  const barY = 18;
 
   ctx.fillStyle = '#162447';
   ctx.beginPath();
-  ctx.roundRect(barX, barY, barWidth, barHeight, 9);
+  ctx.roundRect(barX, barY, barWidth, barHeight, 8);
   ctx.fill();
   ctx.lineWidth = 2;
   ctx.strokeStyle = '#e43f5a';
@@ -49,11 +49,11 @@ export function renderHUD(ctx: CanvasRenderingContext2D, width: number, round: R
     rageGrad.addColorStop(1, '#e43f5a');
     ctx.fillStyle = rageGrad;
     ctx.beginPath();
-    ctx.roundRect(barX + 2, barY + 2, fillW, barHeight - 4, 7);
+    ctx.roundRect(barX + 2, barY + 2, fillW, barHeight - 4, 6);
     ctx.fill();
   }
 
-  ctx.font = 'bold 10px sans-serif';
+  ctx.font = 'bold 9px sans-serif';
   ctx.fillStyle = '#fff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -64,11 +64,11 @@ export function renderHUD(ctx: CanvasRenderingContext2D, width: number, round: R
   if (prestigeLevel > 0) {
     ctx.fillStyle = '#a855f7';
     ctx.textAlign = 'right';
-    ctx.fillText(`🌟 P.${prestigeLevel}`, width - 12, 28, 65);
+    ctx.fillText(`🌟 P.${prestigeLevel}`, width - 12, 26, 60);
   } else {
     ctx.fillStyle = '#68d391';
     ctx.textAlign = 'right';
-    ctx.fillText(`${balance.currencyName}`, width - 12, 28, 75);
+    ctx.fillText(`LVL 1`, width - 12, 26, 50);
   }
 
   // Combo Badge if active (below top bar)
@@ -76,6 +76,6 @@ export function renderHUD(ctx: CanvasRenderingContext2D, width: number, round: R
     ctx.font = 'bold 12px sans-serif';
     ctx.fillStyle = '#ffcc00';
     ctx.textAlign = 'center';
-    ctx.fillText(`🔥 ${round.comboCount}x COMBO`, width / 2, 68, 130);
+    ctx.fillText(`🔥 ${round.comboCount}x COMBO`, width / 2, 64, 130);
   }
 }
