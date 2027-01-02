@@ -79,9 +79,7 @@ export class RoundManager {
       if (this.comboTimer <= 0) this.comboCount = 0;
     }
 
-    updateTarget(this.target, dt);
-    this.target.x = canvasWidth / 2;
-    this.target.y = canvasHeight / 2 - 20;
+    updateTarget(this.target, dt, canvasWidth, canvasHeight);
 
     if (this.target.rage >= this.lastRageForTick + 10) {
       this.lastRageForTick = Math.floor(this.target.rage / 10) * 10;

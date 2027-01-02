@@ -1,4 +1,5 @@
 import { RoundManager } from './round';
+import { renderTarget } from './entities/target';
 import { renderParticles } from './particles';
 import { getScreenShakeOffset } from './screenShake';
 import { renderHUD } from './ui/hud';
@@ -23,12 +24,15 @@ export function renderRound(
     activeHidingSpot: player?.activeHidingSpotId || undefined
   });
 
-  // 2. Render Prankster Sprite cleanly on top of rooms
+  // 2. Render Karen Target AI with Vision Cone
+  renderTarget(ctx, round.target, width, height);
+
+  // 3. Render Prankster Sprite cleanly on top of rooms
   if (player) {
     player.render(ctx, width, height);
   }
 
-  // 3. Flying Prank Props along Arcs with Comic Icons
+  // 4. Flying Prank Props along Arcs with Comic Icons
   for (const p of round.pranks) {
     ctx.save();
     ctx.translate(p.x, p.y);
@@ -44,10 +48,10 @@ export function renderRound(
     ctx.restore();
   }
 
-  // 4. Particles
+  // 5. Particles
   renderParticles(ctx, round.particles);
 
-  // 5. Spiky Comic-Book Starburst Pop-ups & Floating Text Numbers
+  // 6. Spiky Comic-Book Starburst Pop-ups & Floating Text Numbers
   for (const ft of round.floatingTexts) {
     ctx.save();
     ctx.globalAlpha = Math.max(0, ft.alpha);
@@ -62,7 +66,7 @@ export function renderRound(
     ctx.restore();
   }
 
-  // 6. Top Safe Margin HUD
+  // 7. Top Safe Margin HUD
   renderHUD(ctx, width, round, prestigeLevel);
 
   ctx.restore(); // restore screen shake
