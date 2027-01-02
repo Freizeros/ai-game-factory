@@ -27,14 +27,12 @@ export function renderRound(
 
   if (player) player.render(ctx, width, height);
 
-  // Trigger impact particles and floating numbers if a trap was recently triggered
   if (round.lastTriggeredTrap) {
     spawnPrankImpactParticles(round.particles, round.target.x, round.target.y, 20, true);
     spawnCurrencyNumber(round.floatingTexts, round.target.x, round.target.y, 100);
     round.lastTriggeredTrap = null;
   }
 
-  // Particles and Floating Numbers rendered above background/entities but below HUD
   renderParticles(ctx, round.particles);
 
   for (const ft of round.floatingTexts) {
@@ -43,6 +41,7 @@ export function renderRound(
     ctx.font = `bold ${ft.size}px sans-serif`;
     ctx.fillStyle = ft.color;
     ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
     ctx.fillText(ft.text, ft.x, ft.y);
     ctx.restore();
   }

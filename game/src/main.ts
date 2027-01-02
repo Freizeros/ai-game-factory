@@ -17,7 +17,7 @@ const state = loadState();
 saveState(state);
 
 root.innerHTML = `
-  <div style="background:#1a1a2e;color:#fff;font-family:sans-serif;width:100vw;height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:center;margin:0;overflow:hidden;position:relative;">
+  <div style="background:#0f172a;color:#fff;font-family:sans-serif;width:100vw;height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:center;margin:0;overflow:hidden;position:relative;">
     <div id="game-container" style="position:relative;width:100%;max-width:480px;height:100%;max-height:854px;display:flex;flex-direction:column;align-items:center;justify-content:center;box-shadow:0 0 30px rgba(0,0,0,0.8);">
       <canvas id="gameCanvas" style="width:100%;height:100%;display:block;touch-action:none;cursor:pointer;"></canvas>
     </div>
@@ -76,14 +76,11 @@ if (canvas && ctx) {
     mode = 'round';
   };
 
-  // Keyboard Accessibility (Enter/Space triggers current screen action)
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Enter' || e.code === 'Space' || e.key === ' ') {
       e.preventDefault();
       initAudio();
-      if (mode === 'title') {
-        startNewRound();
-      } else if (mode === 'upgrades') {
+      if (mode === 'title' || mode === 'upgrades' || mode === 'victory') {
         startNewRound();
       } else if (mode === 'summary') {
         const targetCurrency = balance.targetWinCurrency * Math.max(1, state.prestigeLevel + 1);
@@ -93,8 +90,6 @@ if (canvas && ctx) {
         } else {
           mode = 'upgrades';
         }
-      } else if (mode === 'victory') {
-        startNewRound();
       }
     }
   };
@@ -123,11 +118,10 @@ if (canvas && ctx) {
       }
     } else if (mode === 'round' && roundManager) {
       if (input.justClicked) {
-        // Check if toggle stance button clicked (bottom bar)
-        const btnX = displayW / 2 - 80;
-        const btnY = displayH - 65;
-        const btnW = 160;
-        const btnH = 45;
+        const btnW = Math.min(220, displayW * 0.7);
+        const btnH = 50;
+        const btnX = (displayW - btnW) / 2;
+        const btnY = displayH - 95;
         if (input.x >= btnX && input.x <= btnX + btnW && input.y >= btnY && input.y <= btnY + btnH) {
           playerController.toggleStance();
         } else {
@@ -136,27 +130,44 @@ if (canvas && ctx) {
       }
 
       playerController.update(dt);
-      roundManager.update(dt, false, 0, 0, displayW, displayH);
+      roundManager.update(
+        dt,
+        false,
+        0,
+        0,
+        displayW,
+        displayH,
+        playerController.isHidden,
+        playerController.currentRoomId,
+        roundManager.target.roomId || 'hallway'
+      );
 
-      // Render 2.0 Arena, Prankster, and Round FX
       renderRound(ctx, displayW, displayH, roundManager, playerController, state.prestigeLevel);
 
-      // Render Stance Toggle & UI Controls on bottom
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2;
-      const tBtnX = displayW / 2 - 80;
-      const tBtnY = displayH - 65;
+      const btnW = Math.min(220, displayW * 0.7);
+      const btnH = 50;
+      const btnX = (displayW - btnW) / 2;
+      const btnY = displayH - 95;
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
+      ctx.strokeStyle = playerController.stance === 'run' ? '#ef4444' : '#38bdf8';
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.roundRect(tBtnX, tBtnY, 160, 45, 10);
+      ctx.roundRect(btnX, btnY, btnW, btnH, 12);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 14px sans-serif';
+      ctx.font = 'bold 15px sans-serif';
       ctx.textAlign = 'center';
-      ctx.textBaseline = 'alphabetic';
-      ctx.fillText(playerController.stance === 'run' ? '🏃 MODE: RUN (LOUD)' : '🤫 MODE: SNEAK (QUIET)', displayW / 2, tBtnY + 28);
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        playerController.stance === 'run' ? '🏃 MODE: RUN (LOUD)' : '🤫 MODE: SNEAK (QUIET)',
+        displayW / 2,
+        btnY + btnH / 2
+      );
+      ctx.restore();
 
       if (roundManager.isComplete) {
         const roundRes = roundManager.getResult();
@@ -226,7 +237,6 @@ if (canvas && ctx) {
   };
 
   canvas.addEventListener('pointerdown', initAudio, { once: true });
-
   requestAnimationFrame(gameLoop);
 
   window.addEventListener('beforeunload', () => {

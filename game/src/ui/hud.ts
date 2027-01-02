@@ -22,8 +22,8 @@ export function renderHUD(ctx: CanvasRenderingContext2D, width: number, round: R
   ctx.textBaseline = 'middle';
   ctx.fillText(`💰 ${balance.currencyName}: ${Math.floor(displayedKarma)}`, 12, 18, 120);
 
-  const mins = Math.floor(round.timeRemaining / 60);
-  const secs = Math.floor(round.timeRemaining % 60);
+  const mins = Math.floor(round.timeElapsed / 60);
+  const secs = Math.floor(round.timeElapsed % 60);
   ctx.fillStyle = '#ffffff';
   ctx.fillText(`⏱️ ${mins}:${secs < 10 ? '0' : ''}${secs}`, 12, 36, 75);
 
