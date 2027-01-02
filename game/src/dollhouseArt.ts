@@ -60,6 +60,7 @@ export function renderDollhouse(
   ctx.fillStyle = '#f8fafc';
   ctx.font = 'bold 13px sans-serif';
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
   ctx.fillText('🏡 KAREN\'S HOUSE (ARENA 1)', house.x + house.width / 2, house.y - 26, house.width);
 
   // If real image asset is loaded, render it cleanly across the house arena
@@ -126,6 +127,7 @@ export function renderDollhouse(
     ctx.fillStyle = room.color;
     ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
     ctx.fillText(room.name.toUpperCase(), r.x + 16, r.y + 25, 93);
   }
 
@@ -174,6 +176,7 @@ export function renderDollhouse(
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 9px sans-serif';
     ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
     ctx.fillText(spot.name, sx + spot.width / 2, sy + spot.height / 2 + 3, spot.width - 4);
   }
 
@@ -199,6 +202,7 @@ export function renderDollhouse(
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 10px sans-serif';
     ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
     ctx.fillText(isTriggered ? '💥' : '⚡', tx + trap.width / 2, ty + trap.height / 2 + 4);
   }
 
@@ -222,6 +226,7 @@ export function renderDollhouse(
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 9px sans-serif';
     ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
     ctx.fillText('📄', scx, scy + 3);
   }
 

@@ -9,7 +9,6 @@ import { VictoryScreen } from './ui/victoryScreen';
 import { PrestigeDialog } from './ui/prestigeDialog';
 import { applyPrestige } from './upgrades';
 import { initAudioOnGesture } from './audio';
-import { renderDollhouse } from './dollhouseArt';
 import { PlayerController } from './player';
 
 const root = document.getElementById('app') || document.body;
@@ -139,12 +138,8 @@ if (canvas && ctx) {
       playerController.update(dt);
       roundManager.update(dt, false, 0, 0, displayW, displayH);
 
-      // Render 2.0 4-Room Dollhouse & Prankster
-      renderDollhouse(ctx, displayW, displayH, {
-        activeHidingSpot: playerController.activeHidingSpotId || undefined
-      });
-      playerController.render(ctx, displayW, displayH);
-      renderRound(ctx, displayW, displayH, roundManager, state.prestigeLevel);
+      // Render 2.0 Arena, Prankster, and Round FX
+      renderRound(ctx, displayW, displayH, roundManager, playerController, state.prestigeLevel);
 
       // Render Stance Toggle & UI Controls on bottom
       ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
@@ -160,6 +155,7 @@ if (canvas && ctx) {
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 14px sans-serif';
       ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
       ctx.fillText(playerController.stance === 'run' ? '🏃 MODE: RUN (LOUD)' : '🤫 MODE: SNEAK (QUIET)', displayW / 2, tBtnY + 28);
 
       if (roundManager.isComplete) {

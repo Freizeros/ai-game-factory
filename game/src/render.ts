@@ -3,8 +3,16 @@ import { renderParticles } from './particles';
 import { getScreenShakeOffset } from './screenShake';
 import { renderHUD } from './ui/hud';
 import { renderDollhouse } from './dollhouseArt';
+import { PlayerController } from './player';
 
-export function renderRound(ctx: CanvasRenderingContext2D, width: number, height: number, round: RoundManager, prestigeLevel: number = 0): void {
+export function renderRound(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  round: RoundManager,
+  player?: PlayerController,
+  prestigeLevel: number = 0
+): void {
   // Screen shake offset
   const shake = getScreenShakeOffset();
   ctx.save();
@@ -12,10 +20,15 @@ export function renderRound(ctx: CanvasRenderingContext2D, width: number, height
 
   // 1. Render 2.0 4-Room Dollhouse Arena (Karen's House)
   renderDollhouse(ctx, width, height, {
-    activeHidingSpot: undefined
+    activeHidingSpot: player?.activeHidingSpotId || undefined
   });
 
-  // 2. Flying Prank Props along Arcs with Comic Icons (Airhorn, Pie, Banana Peel, Rubber Chicken, Whoopee Cushion)
+  // 2. Render Prankster Sprite cleanly on top of rooms
+  if (player) {
+    player.render(ctx, width, height);
+  }
+
+  // 3. Flying Prank Props along Arcs with Comic Icons
   for (const p of round.pranks) {
     ctx.save();
     ctx.translate(p.x, p.y);
@@ -31,10 +44,10 @@ export function renderRound(ctx: CanvasRenderingContext2D, width: number, height
     ctx.restore();
   }
 
-  // 3. Particles (render before floating texts for layering)
+  // 4. Particles
   renderParticles(ctx, round.particles);
 
-  // 4. Spiky Comic-Book Starburst Pop-ups & Floating Text Numbers
+  // 5. Spiky Comic-Book Starburst Pop-ups & Floating Text Numbers
   for (const ft of round.floatingTexts) {
     ctx.save();
     ctx.globalAlpha = Math.max(0, ft.alpha);
@@ -49,7 +62,7 @@ export function renderRound(ctx: CanvasRenderingContext2D, width: number, height
     ctx.restore();
   }
 
-  // 5. Top Safe Margin HUD
+  // 6. Top Safe Margin HUD
   renderHUD(ctx, width, round, prestigeLevel);
 
   ctx.restore(); // restore screen shake
